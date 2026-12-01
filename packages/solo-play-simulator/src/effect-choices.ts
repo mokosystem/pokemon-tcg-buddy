@@ -10,10 +10,25 @@ import { type GameState, IllegalMove, type PokemonInPlay } from "./state.ts";
 export interface CardChoiceRequest {
   readonly candidates: readonly Card[];
   /**
+   * トラッシュした枚数でワザのダメージが決まる選択(メガリザードンXex の「インフェルノX」。カードの記録 048353)。ポケモンごとに
+   * 分けて問い合わせるので、このワザでここまでに選んだ枚数(chosenSoFar)と、この後のポケモンから選べる枚数
+   * (choosableLater)、1 枚あたりのダメージ(damagePerCard)を渡す。選ぶ側が、取れるサイドが増えない分を残せるようにする。
+   */
+  readonly discardsForDamage?: {
+    readonly choosableLater: number;
+    readonly chosenSoFar: number;
+    readonly damagePerCard: number;
+  };
+  /**
    * 山札を探した選択は true、上から見たカードの中での選択は "top"。探索で残りの山札とサイドを混ぜ直せるかを区別する
    * (選ぶ候補が山札から消えないようにする)。
    */
   readonly fromDeck?: true | "top";
+  /**
+   * 選んだカードを失う選択で、候補がどこにあるか(手札からトラッシュする、ポケモンについているエネルギーをトラッシュする)。
+   * 選ぶ側が、失ってよいカードから選べるようにする。失わない選択には付けない。
+   */
+  readonly losesChosenFrom?: "hand" | "attachedEnergies";
   readonly maxCount: number;
   readonly minCount: number;
   /** 選んだエネルギーのタイプがすべて違う必要がある(アカマツ)。 */
@@ -22,11 +37,18 @@ export interface CardChoiceRequest {
   readonly purpose: string;
 }
 
+/**
+ * 選んだポケモンに何が起きるか。energyRecipient はエネルギーをつける先、newActive はバトル場に出るポケモン。選ぶ側が、
+ * 起きることに合うポケモンから選べるようにする。ほかの選択(つけ替える元、手札に戻すポケモンなど)には付けない。
+ */
+export type PokemonChoiceRole = "energyRecipient" | "newActive";
+
 export interface PokemonChoiceRequest {
   readonly candidates: readonly PokemonInPlay[];
   readonly maxCount: number;
   readonly minCount: number;
   readonly purpose: string;
+  readonly role?: PokemonChoiceRole;
 }
 
 export interface OpponentFieldPositionChoiceRequest {
@@ -155,12 +177,29 @@ export function chooseCardsWithin(
   });
 }
 
+/** 手札からトラッシュするカードを、候補から min〜max 枚選ぶ。候補が足りないときは、ある分までに範囲を縮める。 */
+export function chooseHandCardsToDiscard(
+  context: EffectContext,
+  candidates: readonly Card[],
+  counts: { readonly maxCount: number; readonly minCount: number },
+  purpose: string
+): readonly Card[] {
+  return chooseCards(context, {
+    candidates,
+    losesChosenFrom: "hand",
+    maxCount: Math.min(counts.maxCount, candidates.length),
+    minCount: Math.min(counts.minCount, candidates.length),
+    purpose,
+  });
+}
+
 /** 候補から 0〜maxCount 匹を選ぶ。候補が足りないときは、ある分までに範囲を縮める。 */
 export function choosePokemonUpTo(
   context: EffectContext,
   candidates: readonly PokemonInPlay[],
   maxCount: number,
-  purpose: string
+  purpose: string,
+  role?: PokemonChoiceRole
 ): readonly PokemonInPlay[] {
   if (candidates.length === 0) {
     return [];
@@ -170,6 +209,7 @@ export function choosePokemonUpTo(
     maxCount: Math.min(maxCount, candidates.length),
     minCount: 0,
     purpose,
+    ...(role === undefined ? {} : { role }),
   };
   const chosen = context.choices.choosePokemon(context.state, request);
   validateChosen(request, chosen);
@@ -180,12 +220,19 @@ export function choosePokemonUpTo(
 export function chooseOnePokemon(
   context: EffectContext,
   candidates: readonly PokemonInPlay[],
-  purpose: string
+  purpose: string,
+  role?: PokemonChoiceRole
 ): PokemonInPlay | undefined {
   if (candidates.length === 0) {
     return undefined;
   }
-  const request = { candidates, maxCount: 1, minCount: 1, purpose };
+  const request = {
+    candidates,
+    maxCount: 1,
+    minCount: 1,
+    purpose,
+    ...(role === undefined ? {} : { role }),
+  };
   const chosen = context.choices.choosePokemon(context.state, request);
   validateChosen(request, chosen);
   return chosen[0];

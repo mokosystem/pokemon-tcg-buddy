@@ -79,6 +79,25 @@ export type TrialScorer = (input: TrialScoringInput) => TrialScore;
 /** 試した平均の勝率が並んだとき(差が EVALUATION_TOLERANCE 以下)に、何で比べるか。 */
 export type TrialScoreTieBreak = "none" | "prizeDifference";
 
+/**
+ * 探索に渡す手がかり。候補を試した点数がいちばん良い候補と、手がかりが勧める候補の点数(winRate)の差が margin 以下なら、
+ * 手がかりが勧める候補を選ぶ。試す回数が少ないと点数がぶれ、どれを選んでも変わらない候補の中から、ぶれで選ばれた手が
+ * 並ぶため。差が margin を超えれば、探索が見つけた手を選ぶ(手がかりは禁止の決まりではない)。
+ */
+export interface SearchHint {
+  /** 効果の中の選択と、きぜつした後にバトル場に出すベンチポケモン。 */
+  readonly choices: EffectChoices;
+  /** 対戦の準備でバトル場に出すたねポケモン。勧めるものが無ければ undefined。 */
+  readonly chooseActiveAtSetup: (basics: readonly Card[]) => Card | undefined;
+  /** 使うワザ。勧めるものが無ければ undefined。 */
+  readonly chooseAttack: (context: EffectContext) => UsableAttack | undefined;
+  /** 番の中の行動。勧めるものが無ければ undefined。 */
+  readonly chooseTurnAction: (
+    context: EffectContext
+  ) => PlayerAction | undefined;
+  readonly margin: number;
+}
+
 export interface SearchOptions {
   /** 探索が番の行動を終えると決めたとき、残っている手を選ぶ。 */
   readonly chooseBeforeEndingTurn?: (
@@ -93,6 +112,8 @@ export interface SearchOptions {
     context: EffectContext,
     actions: readonly PlayerAction[]
   ) => readonly PlayerAction[];
+  /** 手がかり。省くと、いつも点数がいちばん良い候補を選ぶ。 */
+  readonly hint?: SearchHint;
   /** 費用なしで山札を探せる効果では、手札に加えるカードを比べるところまで進む。 */
   readonly prefersOptionalDeckSearch?: true;
   readonly prepareWinningAttack?: (state: GameState) => number | undefined;
@@ -145,13 +166,24 @@ export function compareTrialScores(
   return Math.abs(prizeDifference) > EVALUATION_TOLERANCE ? prizeDifference : 0;
 }
 
-/** 候補を並びの順に点数で比べ、いちばん良い候補を返す。点数が同じなら先に並んだ候補を残す。 */
+/** 候補のうち、手がかりが勧める候補の見分け方と、その候補を選ぶ点数の差の幅。 */
+export interface HintedCandidate<T> {
+  readonly isHinted: (candidate: T) => boolean;
+  readonly margin: number;
+}
+
+/**
+ * 候補を並びの順に点数で比べ、いちばん良い候補を返す。点数が同じなら先に並んだ候補を残す。hinted を渡すと、手がかりが
+ * 勧める候補の点数(winRate)が、いちばん良い候補より margin を超えて低くないとき、手がかりが勧める候補を返す。
+ */
 export function pickBestCandidate<T>(
   candidates: readonly T[],
   scoreCandidate: (candidate: T) => TrialScore,
-  tieBreak: TrialScoreTieBreak
+  tieBreak: TrialScoreTieBreak,
+  hinted?: HintedCandidate<T>
 ): T {
   let best: { candidate: T; score: TrialScore } | undefined;
+  let hintedScore: { candidate: T; score: TrialScore } | undefined;
   for (const candidate of candidates) {
     const score = scoreCandidate(candidate);
     if (
@@ -160,11 +192,18 @@ export function pickBestCandidate<T>(
     ) {
       best = { candidate, score };
     }
+    if (hintedScore === undefined && hinted?.isHinted(candidate)) {
+      hintedScore = { candidate, score };
+    }
   }
   if (best === undefined) {
     throw new Error("比べる候補が無い");
   }
-  return best.candidate;
+  return hinted !== undefined &&
+    hintedScore !== undefined &&
+    best.score.winRate - hintedScore.score.winRate <= hinted.margin
+    ? hintedScore.candidate
+    : best.candidate;
 }
 
 /** 試しの点数の平均。 */
@@ -447,6 +486,44 @@ function answerOpponentFieldPosition(answer: ChoiceAnswer): FieldPosition {
   return answer.position;
 }
 
+/** 選んだカードの見分けの鍵。同じ参照のカードは区別しないので、選んだ順によらない。 */
+function keyOfChosenCards(cards: readonly Card[]): string {
+  return cards.map(keyOfCard).sort().join(".");
+}
+
+/** 選んだ場のポケモンの見分けの鍵。入れ替えても同じ場になるポケモンは区別しない。 */
+function keyOfChosenPokemon(
+  state: GameState,
+  chosen: readonly PokemonInPlay[]
+): string {
+  return chosen
+    .map((pokemon) => keyOfPokemon(state, pokemon))
+    .sort()
+    .join("|");
+}
+
+/** 効果の中の選択の答えの見分けの鍵。手がかりが勧める答え(keyOfChosenCards など)と比べるのに使う。 */
+function keyOfChoiceAnswer(
+  state: GameState,
+  choice: ChoiceRequest,
+  answer: ChoiceAnswer
+): string {
+  if (choice.kind === "cards") {
+    return keyOfChosenCards(
+      pickByIndices(choice.request.candidates, answer, "cards")
+    );
+  }
+  if (choice.kind === "pokemon") {
+    return keyOfChosenPokemon(
+      state,
+      pickByIndices(choice.request.candidates, answer, "pokemon")
+    );
+  }
+  return choice.kind === "optional"
+    ? String(answerOptional(answer))
+    : answerOpponentFieldPosition(answer);
+}
+
 /** きぜつした後にバトル場に出すベンチポケモンの問い合わせを、効果の中の選択と同じ形の求めにする。 */
 function buildPromoteRequest(
   candidates: readonly PokemonInPlay[]
@@ -556,12 +633,14 @@ class ScriptedChoices implements EffectChoices {
 /** 探索の各部分が共有する道具(複製と試しを数え、試しの点数を出す)。 */
 class SearchTools {
   readonly statistics: SearchStatistics = { clones: 0, trialScores: 0 };
+  readonly hint: SearchHint | undefined;
   readonly prefersOptionalDeckSearch: boolean;
   readonly searchesEffectChoices: boolean;
   readonly tieBreak: TrialScoreTieBreak;
   private readonly scorer: TrialScorer;
 
   constructor(options: SearchOptions) {
+    this.hint = options.hint;
     this.prefersOptionalDeckSearch = options.prefersOptionalDeckSearch === true;
     this.scorer = options.scoreTrial;
     this.searchesEffectChoices = options.searchesEffectChoices;
@@ -718,19 +797,35 @@ class ChoiceSearch implements EffectChoices {
     );
   }
 
-  private choose(state: GameState, choice: ChoiceRequest): ChoiceAnswer {
+  /**
+   * hintedKey は、手がかりが勧める答えの見分けの鍵(keyOfChosenCards など)。手がかりが無いか、勧める答えが無ければ
+   * undefined。
+   */
+  private choose(
+    state: GameState,
+    choice: ChoiceRequest,
+    hintedKey: string | undefined
+  ): ChoiceAnswer {
     const options = optionsForNextChoice(
       state,
       choice,
       this.answers.at(-1),
       this.parameters.seeds[0]
     );
+    const { hint } = this.parameters.tools;
     const best =
       options.length > 1
         ? pickBestCandidate(
             options,
             (option) => this.scoreOption(option),
-            this.parameters.tools.tieBreak
+            this.parameters.tools.tieBreak,
+            hint === undefined || hintedKey === undefined
+              ? undefined
+              : {
+                  isHinted: (option) =>
+                    keyOfChoiceAnswer(state, choice, option) === hintedKey,
+                  margin: hint.margin,
+                }
           )
         : options[0];
     if (best === undefined) {
@@ -741,9 +836,17 @@ class ChoiceSearch implements EffectChoices {
   }
 
   chooseCards(state: GameState, request: CardChoiceRequest): readonly Card[] {
+    const hinted = this.parameters.tools.hint?.choices.chooseCards(
+      state,
+      request
+    );
     return pickByIndices(
       request.candidates,
-      this.choose(state, { kind: "cards", request }),
+      this.choose(
+        state,
+        { kind: "cards", request },
+        hinted === undefined ? undefined : keyOfChosenCards(hinted)
+      ),
       "cards"
     );
   }
@@ -753,14 +856,29 @@ class ChoiceSearch implements EffectChoices {
     request: OpponentFieldPositionChoiceRequest
   ): FieldPosition {
     return answerOpponentFieldPosition(
-      this.choose(state, { kind: "opponentFieldPosition", request })
+      this.choose(
+        state,
+        { kind: "opponentFieldPosition", request },
+        this.parameters.tools.hint?.choices.chooseOpponentFieldPositionForDamage(
+          state,
+          request
+        )
+      )
     );
   }
 
   choosePokemon(state: GameState, request: PokemonChoiceRequest) {
+    const hinted = this.parameters.tools.hint?.choices.choosePokemon(
+      state,
+      request
+    );
     return pickByIndices(
       request.candidates,
-      this.choose(state, { kind: "pokemon", request }),
+      this.choose(
+        state,
+        { kind: "pokemon", request },
+        hinted === undefined ? undefined : keyOfChosenPokemon(state, hinted)
+      ),
       "pokemon"
     );
   }
@@ -769,12 +887,21 @@ class ChoiceSearch implements EffectChoices {
     state: GameState,
     candidates: readonly PokemonInPlay[]
   ): PokemonInPlay {
+    const hinted =
+      this.parameters.tools.hint?.choices.choosePokemonToPromoteAfterKnockOut(
+        state,
+        candidates
+      );
     const [chosen] = pickByIndices(
       candidates,
-      this.choose(state, {
-        kind: "pokemon",
-        request: buildPromoteRequest(candidates),
-      }),
+      this.choose(
+        state,
+        {
+          kind: "pokemon",
+          request: buildPromoteRequest(candidates),
+        },
+        hinted === undefined ? undefined : keyOfChosenPokemon(state, [hinted])
+      ),
       "pokemon"
     );
     if (chosen === undefined) {
@@ -804,7 +931,19 @@ class ChoiceSearch implements EffectChoices {
       });
       return true;
     }
-    return answerOptional(this.choose(state, { kind: "optional" }));
+    const hinted =
+      this.parameters.tools.hint?.choices.choosesToApplyOptionalEffect(
+        state,
+        _purpose,
+        effect
+      );
+    return answerOptional(
+      this.choose(
+        state,
+        { kind: "optional" },
+        hinted === undefined ? undefined : String(hinted)
+      )
+    );
   }
 }
 
@@ -867,6 +1006,13 @@ export function createSearchPolicy(options: SearchOptions): SearchPolicy {
     Array.from({ length: options.samplesPerCandidate }, () =>
       searchRandom.nextSeed()
     );
+  /** 手がかりがあれば、手がかりが勧める候補の見分け方に、点数の差の幅を添える。 */
+  const hintedCandidate = <T>(
+    isHinted: (candidate: T) => boolean
+  ): HintedCandidate<T> | undefined =>
+    options.hint === undefined
+      ? undefined
+      : { isHinted, margin: options.hint.margin };
   const benchChosenAtSetup = new WeakMap<GameState, readonly Card[]>();
   /** runBattleStyleSoloPlayGame がワザを使うときの効果の中の選択。chooseAttack で用意する。 */
   let choicesForAttack: EffectChoices | undefined;
@@ -908,6 +1054,15 @@ export function createSearchPolicy(options: SearchOptions): SearchPolicy {
       kind: "pokemon",
       request: buildPromoteRequest(candidates),
     }).flatMap((option) => pickByIndices(candidates, option, "pokemon"));
+    const hintedPromotion =
+      options.hint?.choices.choosePokemonToPromoteAfterKnockOut(
+        state,
+        candidates
+      );
+    const hintedKey =
+      hintedPromotion === undefined
+        ? undefined
+        : keyOfPokemon(state, hintedPromotion);
     return pickBestCandidate(
       distinctCandidates,
       (candidate) => {
@@ -925,7 +1080,10 @@ export function createSearchPolicy(options: SearchOptions): SearchPolicy {
           () => "ownTurnStart"
         );
       },
-      options.tieBreak
+      options.tieBreak,
+      hintedCandidate(
+        (candidate) => keyOfPokemon(state, candidate) === hintedKey
+      )
     );
   };
 
@@ -957,6 +1115,9 @@ export function createSearchPolicy(options: SearchOptions): SearchPolicy {
       return;
     }
     const seeds = drawSeeds();
+    const hintedAction = options.hint?.chooseTurnAction(context);
+    const hintedKey =
+      hintedAction === undefined ? undefined : keyOfAction(state, hintedAction);
     const best = pickBestCandidate<PlayerAction>(
       [
         { kind: "endTurn" },
@@ -973,7 +1134,8 @@ export function createSearchPolicy(options: SearchOptions): SearchPolicy {
               seeds,
               continueTurnActions
             ),
-      options.tieBreak
+      options.tieBreak,
+      hintedCandidate((action) => keyOfAction(state, action) === hintedKey)
     );
     return best.kind === "endTurn"
       ? options.chooseBeforeEndingTurn?.(context)
@@ -983,8 +1145,14 @@ export function createSearchPolicy(options: SearchOptions): SearchPolicy {
   const chooseSetup = (state: GameState, basics: readonly Card[]) => {
     const seeds = drawSeeds();
     const resumePoint = state.wentFirst ? "ownTurnStart" : "opponentTurn";
+    const setupOptions = listSetupOptions(basics);
+    const hintedActive = options.hint?.chooseActiveAtSetup(basics);
+    // ベンチは多い組から先に並んでいるので、勧めるたねポケモンをバトル場に出す最初の組が、ベンチにいちばん多く出す組
+    const hintedOption = setupOptions.find(
+      (option) => option.active === hintedActive
+    );
     return pickBestCandidate(
-      listSetupOptions(basics),
+      setupOptions,
       (option) =>
         tools.scoreByTrying(
           state,
@@ -996,7 +1164,8 @@ export function createSearchPolicy(options: SearchOptions): SearchPolicy {
           seeds,
           () => resumePoint
         ),
-      options.tieBreak
+      options.tieBreak,
+      hintedCandidate((option) => option === hintedOption)
     );
   };
 
@@ -1026,6 +1195,16 @@ export function createSearchPolicy(options: SearchOptions): SearchPolicy {
       const candidates = listUsableAttacksOfActive(context);
       // 候補は使えるワザの一覧の順に試し、点数が同じなら先に並んだ候補(最後に「使わない」)を選ぶ
       const seeds = drawSeeds();
+      const hintedAttack = options.hint?.chooseAttack(context);
+      const hintedIndex =
+        hintedAttack === undefined
+          ? -1
+          : candidates.findIndex(
+              (candidate) =>
+                candidate.attack.name === hintedAttack.attack.name &&
+                candidate.owner === hintedAttack.owner &&
+                candidate.usedAs?.name === hintedAttack.usedAs?.name
+            );
       const best =
         preparedAttack ??
         pickBestCandidate(
@@ -1044,7 +1223,8 @@ export function createSearchPolicy(options: SearchOptions): SearchPolicy {
                   seeds,
                   continueFromAttack
                 ),
-          options.tieBreak
+          options.tieBreak,
+          hintedCandidate((index) => index === hintedIndex)
         );
       preparedAttack = undefined;
       // ワザを使わないときも、番の終わりの効果の中の選択が問われうるので、候補の先頭から選ぶ選択を用意する

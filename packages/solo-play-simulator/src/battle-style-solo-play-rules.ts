@@ -246,6 +246,17 @@ export function addDamageToOpponentField(
 }
 
 /**
+ * 相手の場のダメージの置き場 1 つに damage が貯まっているとき、自分の番の終わりの判定で取るサイドの枚数(サイドの残りは
+ * 見ない)。プレイングの判断基準が、ダメージを増やしても取れるサイドが増えないかを見るときにも使う。
+ */
+export function countPrizesForOpponentFieldDamage(damage: number): number {
+  return Math.min(
+    Math.floor(damage / OPPONENT_FIELD_DAMAGE_PER_PRIZE),
+    MAX_PRIZES_PER_OPPONENT_FIELD_POSITION
+  );
+}
+
+/**
  * 自分の番の終わりに 1 回だけ、相手のバトル場のダメージと相手のベンチのダメージでサイドを取るかを、それぞれ判定する。
  * 100 未満の置き場は取らずに持ち越し、取った置き場は余りを持ち越さず 0 に戻す。2 つで取る枚数は足し、サイドの残りより
  * 多いときは残りをすべて取る。
@@ -253,11 +264,8 @@ export function addDamageToOpponentField(
 export function takePrizesForOpponentFieldDamage(state: GameState): void {
   let count = 0;
   for (const position of FieldPositionSchema.options) {
-    const countForPosition = Math.min(
-      Math.floor(
-        state.opponentFieldDamage[position] / OPPONENT_FIELD_DAMAGE_PER_PRIZE
-      ),
-      MAX_PRIZES_PER_OPPONENT_FIELD_POSITION
+    const countForPosition = countPrizesForOpponentFieldDamage(
+      state.opponentFieldDamage[position]
     );
     if (countForPosition > 0) {
       count += countForPosition;

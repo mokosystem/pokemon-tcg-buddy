@@ -15,11 +15,18 @@ import {
 import { calculateAttackDamage } from "./attack-damage.ts";
 import { listUsableAttacksOfActive } from "./card-effects.ts";
 import { CardCategory } from "./card-record-schema.ts";
-import { isEnergy } from "./cards.ts";
+import { type Card, isEnergy } from "./cards.ts";
 import { listAttackCandidatesWithCosts } from "./continuous-effects.ts";
 import { type EffectContext, firstCandidateChoices } from "./effect-choices.ts";
 import { advanceBattleStyleSoloPlay, type PlayingPolicy } from "./engine.ts";
 import { playHandAttacker } from "./hand-ability-attack.ts";
+import type { IdealBoard } from "./ideal-board.ts";
+import { createIdealBoardGuide } from "./ideal-board-guide.ts";
+import {
+  chooseEnergyAttachmentTowardIdealBoard,
+  createIdealBoardHint,
+  createIdealBoardPlayout,
+} from "./ideal-board-playout.ts";
 import {
   createLearnedEvaluationTrialScorer,
   type LearnedWinRateModel,
@@ -35,6 +42,7 @@ import { createPlayoutTrialScorer } from "./playout-trial-scorers.ts";
 import { createSeededRandom, derivePolicySeed } from "./random.ts";
 import {
   createSearchPolicy,
+  type SearchHint,
   type TrialScore,
   type TrialScorer,
   type TrialScoreTieBreak,
@@ -51,6 +59,8 @@ import { prepareWinningEnergyAttack } from "./winning-energy-attack.ts";
 
 /** 計測する設定の名前。設計文書の表と計測スクリプトの引数に使う。 */
 export type PlayingPolicySettingName =
+  | "ideal-board-hinted-search-16"
+  | "ideal-board-search-16"
   | "prize-progress-search"
   | "first-action"
   | "random-action"
@@ -65,6 +75,11 @@ export type PlayingPolicySettingName =
 
 /** 設定の数。設定ごとに使う欄だけを持つ。 */
 export interface PlayingPolicyParameters {
+  /**
+   * 探索が手がかり(理想の盤面に近づく手)を選ぶ、点数の差の幅(search-policy.ts の SearchHint)。省いた設定は、手がかりを
+   * 使わない。
+   */
+  readonly hintMargin?: number;
   /** 調べる並びの数(候補 3)。 */
   readonly maxEvaluatedSequences?: number;
   /** 候補の手 1 つを何回試すか(候補 2、2b、4)。 */
@@ -75,10 +90,17 @@ export interface PlayingPolicyParameters {
   readonly trainingGamesPerDeck?: number;
 }
 
-/** デッキごとの準備の結果。learnedModel は学習が要る設定(候補 4)だけが持つ。 */
+/**
+ * デッキごとの入力と準備の結果。learnedModel は学習が要る設定(候補 4 と Issue 77 の設定)だけが使い、deckCards と idealBoard は
+ * 理想の盤面を使う設定(名前が ideal-board で始まる設定)だけが使う。
+ */
 export interface PlayingPolicyPreparation {
   /** デッキの 60 枚の並びで最初に出てきた順のカードの名前。候補 4 の盤面の特徴に使う。 */
   readonly deckCardNames: readonly string[];
+  /** デッキの 60 枚。理想の盤面に書かれた名前のカードの記録を引くのに使う。 */
+  readonly deckCards?: readonly Card[];
+  /** デッキの主軸の理想の盤面(GLOSSARY.md)。デッキの 60 枚と並ぶ入力。 */
+  readonly idealBoard?: IdealBoard;
   readonly learnedModel?: LearnedWinRateModel;
 }
 
@@ -273,39 +295,114 @@ function createPrizeProgressPlayout(seed: number): PlayingPolicy {
   };
 }
 
-const playToDecision = createPlayoutTrialScorer(createPrizeProgressPlayout);
-
-/** 勝てる試し回しが少ない局面でも、場が空になって早く負ける手より、自分がサイドを取り進める手を選ぶ。 */
-const scoreOneContinuation: TrialScorer = (input) => {
-  const score = playToDecision(input);
-  const damage = input.state.opponentFieldDamage;
-  const partial =
-    score.winRate === 0 && (damage.active > 0 || damage.bench > 0) ? 0.5 : 0;
-  const progress =
-    (PRIZE_COUNT - input.state.prizes.length + partial) / PRIZE_COUNT;
-  return { ...score, winRate: (score.winRate + progress) / 2 };
-};
-
-const scorePrizeProgress: TrialScorer = (input) => {
-  let { seed } = input;
-  const trials: TrialScore[] = [];
-  for (let i = 0; i < 3; i += 1) {
-    seed = derivePolicySeed(seed);
-    const trial = input.state.clone(createSeededRandom(seed));
-    trials.push(scoreOneContinuation({ ...input, seed, state: trial }));
-  }
-  const first = scoreOneContinuation(input);
-  const best = [first, ...trials]
-    .sort((left, right) => right.winRate - left.winRate)
-    .slice(0, 2);
-  return {
-    prizeDifference:
-      best.reduce((total, trial) => total + trial.prizeDifference, 0) /
-      best.length,
-    winRate:
-      best.reduce((total, trial) => total + trial.winRate, 0) / best.length,
+/**
+ * 試し回しの手順から、探索の 1 回の試しの点数を出す関数を作る。同じ局面から続きを 4 通り試し、点数の高い 2 通りを平均する。
+ * 1 通りの点数は、試し回しの勝敗と、自分が取ったサイドの割合の平均。勝てる試し回しが少ない局面でも、場が空になって早く負ける
+ * 手より、自分がサイドを取り進める手を選ぶため。
+ */
+function createPrizeProgressTrialScorer(
+  createPlayoutPolicy: (seed: number) => PlayingPolicy
+): TrialScorer {
+  const playToDecision = createPlayoutTrialScorer(createPlayoutPolicy);
+  const scoreOneContinuation: TrialScorer = (input) => {
+    const score = playToDecision(input);
+    const damage = input.state.opponentFieldDamage;
+    const partial =
+      score.winRate === 0 && (damage.active > 0 || damage.bench > 0) ? 0.5 : 0;
+    const progress =
+      (PRIZE_COUNT - input.state.prizes.length + partial) / PRIZE_COUNT;
+    return { ...score, winRate: (score.winRate + progress) / 2 };
   };
-};
+  return (input) => {
+    let { seed } = input;
+    const trials: TrialScore[] = [];
+    for (let i = 0; i < 3; i += 1) {
+      seed = derivePolicySeed(seed);
+      const trial = input.state.clone(createSeededRandom(seed));
+      trials.push(scoreOneContinuation({ ...input, seed, state: trial }));
+    }
+    const first = scoreOneContinuation(input);
+    const best = [first, ...trials]
+      .sort((left, right) => right.winRate - left.winRate)
+      .slice(0, 2);
+    return {
+      prizeDifference:
+        best.reduce((total, trial) => total + trial.prizeDifference, 0) /
+        best.length,
+      winRate:
+        best.reduce((total, trial) => total + trial.winRate, 0) / best.length,
+    };
+  };
+}
+
+const playToDecision = createPlayoutTrialScorer(createPrizeProgressPlayout);
+const scorePrizeProgress = createPrizeProgressTrialScorer(
+  createPrizeProgressPlayout
+);
+
+/** 試しの点数を、試し回しの点数 7 と、学習した場の評価 1 の割合で合わせる。 */
+function blendWithLearnedEvaluation(
+  preparation: PlayingPolicyPreparation,
+  scoreByPlayout: TrialScorer,
+  createPlayoutPolicy: (seed: number) => PlayingPolicy
+): TrialScorer {
+  const { learnedModel } = preparation;
+  if (learnedModel === undefined) {
+    throw new Error("学習した場の評価がない");
+  }
+  const predict = createLearnedEvaluationTrialScorer(
+    learnedModel,
+    preparation.deckCardNames,
+    createPlayoutPolicy
+  );
+  return (input) => {
+    const copy = input.state.clone(createSeededRandom(input.seed));
+    const modelScore = predict({ ...input, state: copy });
+    const outcome = scoreByPlayout(input);
+    return {
+      ...outcome,
+      winRate: (7 * outcome.winRate + modelScore.winRate) / 8,
+    };
+  };
+}
+
+/**
+ * Issue 77 の改善で採った探索。1 手ずつ選ぶ探索に、引く特性を先に使う、引ける間は入れ替えを後に回す、費用なしで山札を探せる
+ * 効果ではカードを比べる、相手の残りサイドが 1 枚なら取り切る手を先に試す、の 4 つを足したもの
+ * (docs/playing-policy-improvement-log.md の第 52・53・56・59・61・62 回)。
+ */
+function createImprovementSearch(
+  scoreTrial: TrialScorer,
+  parameters: PlayingPolicyParameters,
+  policySeed: number,
+  hint?: SearchHint
+) {
+  return createSearchPolicy({
+    chooseBeforeEndingTurn: chooseDrawBeforeEndingTurn,
+    chooseBeforeSearch: chooseActiveDraw,
+    filterTurnActions: (context, actions) =>
+      deferSwitchBeforeDrawing(context, actions, policySeed),
+    ...(hint === undefined ? {} : { hint }),
+    prefersOptionalDeckSearch: true,
+    prepareWinningAttack: (state) =>
+      prepareWinningEnergyAttack(state, policySeed),
+    samplesPerCandidate: requireParameter(parameters, "samplesPerCandidate"),
+    scoreTrial,
+    searchesEffectChoices: true,
+    seed: policySeed,
+    tieBreak: "prizeDifference",
+  });
+}
+
+/** 理想の盤面を使う設定の、デッキごとの入力から、足りないものを読む道具を作る。 */
+function createGuideOfPreparation(preparation: PlayingPolicyPreparation) {
+  const { deckCards, idealBoard } = preparation;
+  if (deckCards === undefined || idealBoard === undefined) {
+    throw new Error("理想の盤面を使う設定に、デッキの 60 枚か理想の盤面がない");
+  }
+  return createIdealBoardGuide(idealBoard, deckCards);
+}
+
 function requireParameter(
   parameters: PlayingPolicyParameters,
   name: keyof PlayingPolicyParameters
@@ -415,6 +512,62 @@ function createLearnedEvaluationSetting(
   };
 }
 
+/**
+ * 理想の盤面を使う設定。探索の作りは prize-progress-search と同じで、試し回しの手順だけを、理想の盤面に近づく手を選ぶ手順
+ * (ideal-board-playout.ts)に替える。samplesPerCandidate は、候補の手 1 つを何回試すか。
+ */
+function createIdealBoardSearchSetting(
+  samplesPerCandidate: number,
+  hintMargin?: number
+): PlayingPolicySetting {
+  return {
+    candidate: "77",
+    createPolicy: (preparation, parameters, policySeed) => {
+      const guide = createGuideOfPreparation(preparation);
+      const createPlayoutPolicy = (seed: number) =>
+        createIdealBoardPlayout(guide, seed);
+      const base = createImprovementSearch(
+        blendWithLearnedEvaluation(
+          preparation,
+          createPrizeProgressTrialScorer(createPlayoutPolicy),
+          createPlayoutPolicy
+        ),
+        parameters,
+        policySeed,
+        parameters.hintMargin === undefined
+          ? undefined
+          : { ...createIdealBoardHint(guide), margin: parameters.hintMargin }
+      );
+      return {
+        ...base,
+        playTurn(context) {
+          base.playTurn(context);
+          if (listUsableAttacksOfActive(context).length > 0) {
+            return;
+          }
+          // 探索がワザを使えないまま番を終えようとしたら、理想の盤面に足りない攻撃役へのエネルギーを 1 回だけ足して選び直す
+          const energy = chooseEnergyAttachmentTowardIdealBoard(guide, {
+            choices: firstCandidateChoices,
+            state: context.state,
+          });
+          if (energy !== undefined) {
+            base.performTurnAction(context, energy);
+            base.playTurn(context);
+          }
+        },
+      };
+    },
+    parameters: {
+      ...(hintMargin === undefined ? {} : { hintMargin }),
+      samplesPerCandidate,
+      trainingGamesPerDeck: 500,
+    },
+  };
+}
+
+/** 手がかりを使う設定の、点数の差の幅。値を変えて比べた計測は無い(最初に置いた値)。 */
+const IDEAL_BOARD_HINT_MARGIN = 0.05;
+
 export const PLAYING_POLICY_SETTINGS: Readonly<
   Record<PlayingPolicySettingName, PlayingPolicySetting>
 > = {
@@ -423,6 +576,11 @@ export const PLAYING_POLICY_SETTINGS: Readonly<
     createPolicy: () => createFirstActionPolicy(),
     parameters: {},
   },
+  "ideal-board-hinted-search-16": createIdealBoardSearchSetting(
+    16,
+    IDEAL_BOARD_HINT_MARGIN
+  ),
+  "ideal-board-search-16": createIdealBoardSearchSetting(16),
   "learned-evaluation-500": createLearnedEvaluationSetting(500),
   "learned-evaluation-2000": createLearnedEvaluationSetting(2000),
   "playout-prize-tie-break-8": createPlayoutSetting("2b", 8, "prizeDifference"),
@@ -436,41 +594,16 @@ export const PLAYING_POLICY_SETTINGS: Readonly<
   "prize-progress-search": {
     candidate: "77",
     createPolicy: (preparation, parameters, policySeed) => {
-      const { learnedModel } = preparation;
-      if (learnedModel === undefined) {
-        throw new Error("学習した場の評価がない");
-      }
-      const predict = createLearnedEvaluationTrialScorer(
-        learnedModel,
-        preparation.deckCardNames,
+      const scoreWithModel = blendWithLearnedEvaluation(
+        preparation,
+        scorePrizeProgress,
         createPrizeProgressPlayout
       );
-      const scoreWithModel: TrialScorer = (input) => {
-        const copy = input.state.clone(createSeededRandom(input.seed));
-        const modelScore = predict({ ...input, state: copy });
-        const outcome = scorePrizeProgress(input);
-        return {
-          ...outcome,
-          winRate: (7 * outcome.winRate + modelScore.winRate) / 8,
-        };
-      };
-      const base = createSearchPolicy({
-        chooseBeforeEndingTurn: chooseDrawBeforeEndingTurn,
-        chooseBeforeSearch: chooseActiveDraw,
-        filterTurnActions: (context, actions) =>
-          deferSwitchBeforeDrawing(context, actions, policySeed),
-        prefersOptionalDeckSearch: true,
-        prepareWinningAttack: (state) =>
-          prepareWinningEnergyAttack(state, policySeed),
-        samplesPerCandidate: requireParameter(
-          parameters,
-          "samplesPerCandidate"
-        ),
-        scoreTrial: scoreWithModel,
-        searchesEffectChoices: true,
-        seed: policySeed,
-        tieBreak: "prizeDifference",
-      });
+      const base = createImprovementSearch(
+        scoreWithModel,
+        parameters,
+        policySeed
+      );
       const trialRandom = createSeededRandom(derivePolicySeed(policySeed));
       return {
         ...base,
@@ -515,6 +648,8 @@ export const PLAYING_POLICY_SETTING_NAMES: readonly PlayingPolicySettingName[] =
     "learned-evaluation-500",
     "learned-evaluation-2000",
     "prize-progress-search",
+    "ideal-board-search-16",
+    "ideal-board-hinted-search-16",
   ];
 const prizeProgressLearningGenerator = createPlayoutSetting(
   "77",
@@ -523,13 +658,34 @@ const prizeProgressLearningGenerator = createPlayoutSetting(
   playToDecision
 );
 
+/** 理想の盤面を使う設定の、盤面を学習する対戦の手順。試し回しを 1 通りずつ、候補ごとに 32 回試す。 */
+const idealBoardLearningGenerator: PlayingPolicySetting = {
+  candidate: "77",
+  createPolicy: (preparation, parameters, policySeed) => {
+    const guide = createGuideOfPreparation(preparation);
+    return createOneStepSearch(
+      createPlayoutTrialScorer((seed) => createIdealBoardPlayout(guide, seed)),
+      requireParameter(parameters, "samplesPerCandidate"),
+      "prizeDifference",
+      policySeed
+    );
+  },
+  parameters: { samplesPerCandidate: 32 },
+};
+
 /** 盤面を学習する対戦の手順。比較元の設定は Issue 70 の計測時と同じ手順を使う。 */
 export function selectLearningSampleGenerator(
   settingName: PlayingPolicySettingName
 ): PlayingPolicySetting {
-  return settingName === "prize-progress-search"
-    ? prizeProgressLearningGenerator
-    : PLAYING_POLICY_SETTINGS["playout-prize-tie-break-8"];
+  switch (settingName) {
+    case "ideal-board-hinted-search-16":
+    case "ideal-board-search-16":
+      return idealBoardLearningGenerator;
+    case "prize-progress-search":
+      return prizeProgressLearningGenerator;
+    default:
+      return PLAYING_POLICY_SETTINGS["playout-prize-tie-break-8"];
+  }
 }
 
 export function isPlayingPolicySettingName(

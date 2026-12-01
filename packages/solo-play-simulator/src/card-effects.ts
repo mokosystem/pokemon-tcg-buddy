@@ -28,7 +28,7 @@ import {
   type UsableAttack,
 } from "./continuous-effects.ts";
 import {
-  chooseCardsWithin,
+  chooseCards,
   choosePokemonUpTo,
   type EffectContext,
 } from "./effect-choices.ts";
@@ -503,16 +503,30 @@ function chooseEnergiesToDiscardForDamage(
     holders.length,
     `${label}: エネルギーをトラッシュするポケモン`
   );
-  return holders
-    .filter(({ pokemon }) => chosenPokemon.includes(pokemon))
-    .flatMap(({ energies, pokemon }) =>
-      chooseCardsWithin(
-        context,
-        energies,
-        { maxCount: energies.length, minCount: 0 },
-        `${label}: ${pokemon.name} からトラッシュするエネルギー`
-      ).map((energy) => ({ energy, pokemon }))
-    );
+  const chosenHolders = holders.filter(({ pokemon }) =>
+    chosenPokemon.includes(pokemon)
+  );
+  let choosableLater = chosenHolders.reduce(
+    (total, { energies }) => total + energies.length,
+    0
+  );
+  const chosen: EnergyToDiscard[] = [];
+  for (const { energies, pokemon } of chosenHolders) {
+    choosableLater -= energies.length;
+    const chosenOfPokemon = chooseCards(context, {
+      candidates: energies,
+      discardsForDamage: {
+        choosableLater,
+        chosenSoFar: chosen.length,
+        damagePerCard: damage.unit,
+      },
+      maxCount: energies.length,
+      minCount: 0,
+      purpose: `${label}: ${pokemon.name} からトラッシュするエネルギー`,
+    });
+    chosen.push(...chosenOfPokemon.map((energy) => ({ energy, pokemon })));
+  }
+  return chosen;
 }
 
 /**

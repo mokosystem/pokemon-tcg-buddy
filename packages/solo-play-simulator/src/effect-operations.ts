@@ -41,6 +41,7 @@ import {
 import {
   chooseCards,
   chooseCardsWithin,
+  chooseHandCardsToDiscard,
   chooseOnePokemon,
   choosePokemonUpTo,
   type EffectContext,
@@ -389,7 +390,8 @@ function promoteIfActiveIsEmpty(context: EffectContext): void {
   const next = chooseOnePokemon(
     context,
     state.bench,
-    "バトル場に出すベンチポケモン"
+    "バトル場に出すベンチポケモン",
+    "newActive"
   );
   if (next !== undefined) {
     state.promoteToActive(next);
@@ -470,7 +472,8 @@ function attachEnergyChosenFromHand(
       : chooseOnePokemon(
           context,
           listOwnPokemonMatching(state, step.targetFilter),
-          `${label}: 手札のエネルギーをつけるポケモン`
+          `${label}: 手札のエネルギーをつけるポケモン`,
+          "energyRecipient"
         );
   if (target === undefined) {
     return;
@@ -537,7 +540,8 @@ function attachEnergyToOnePokemon(
       : chooseOnePokemon(
           context,
           targets,
-          `${label}: ${ZONE_NAMES[zone]}のエネルギーをつけるポケモン`
+          `${label}: ${ZONE_NAMES[zone]}のエネルギーをつけるポケモン`,
+          "energyRecipient"
         );
   if (target !== undefined) {
     for (const energy of chosen) {
@@ -597,7 +601,8 @@ function lookAtDeckTopAndAttachToOwnPokemon(
     const target = chooseOnePokemon(
       context,
       targets,
-      `${label}: ${energy.name} をつけるポケモン`
+      `${label}: ${energy.name} をつけるポケモン`,
+      "energyRecipient"
     );
     return target === undefined ? [] : [{ energy, target }];
   });
@@ -635,7 +640,8 @@ function moveEnergyBetweenOwnPokemon(
       : chooseOnePokemon(
           context,
           state.listPokemonInPlay().filter((pokemon) => pokemon !== from),
-          `${label}: ${energy.name} をつけ替える先のポケモン`
+          `${label}: ${energy.name} をつけ替える先のポケモン`,
+          "energyRecipient"
         );
   if (from !== undefined && energy !== undefined && to !== undefined) {
     state.moveAttachedEnergy(from, to, energy);
@@ -656,7 +662,8 @@ function attachFromDiscardToEachChosenPokemon(
     context,
     listOwnPokemonMatching(state, step.targetFilter),
     step.maxPokemonCount,
-    `${label}: トラッシュのエネルギーをつけるポケモン`
+    `${label}: トラッシュのエネルギーをつけるポケモン`,
+    "energyRecipient"
   );
   for (const target of targets) {
     const [energy] = chooseCardsWithin(
@@ -684,7 +691,8 @@ function attachEnergyDistributed(
     const target = chooseOnePokemon(
       context,
       targets,
-      `${label}: ${energy.name} をつけるポケモン`
+      `${label}: ${energy.name} をつけるポケモン`,
+      "energyRecipient"
     );
     if (target !== undefined) {
       state.attachEnergyByEffect(energy, target, zone);
@@ -736,7 +744,8 @@ function attachEnergyFromHandDistributed(
     const target = chooseOnePokemon(
       context,
       targets,
-      `${label}: ${energy.name} をつけるポケモン`
+      `${label}: ${energy.name} をつけるポケモン`,
+      "energyRecipient"
     );
     if (target !== undefined) {
       state.attachEnergyByEffect(energy, target, "hand");
@@ -936,7 +945,8 @@ function searchIntoHandAndAttachRest(
     const target = chooseOnePokemon(
       context,
       listOwnPokemonMatching(state, step.targetFilter),
-      `${label}: ${energy.name} をつけるポケモン`
+      `${label}: ${energy.name} をつけるポケモン`,
+      "energyRecipient"
     );
     if (target !== undefined) {
       state.attachEnergyByEffect(energy, target, "deck");
@@ -1071,6 +1081,7 @@ function chooseOneOfEnergySets(
     );
     const [next] = chooseCards(context, {
       candidates,
+      losesChosenFrom: "attachedEnergies",
       maxCount: Math.min(1, candidates.length),
       minCount: canStopHere ? 0 : 1,
       purpose,
@@ -1266,7 +1277,7 @@ const operationRunners: {
     );
   },
   discardFromHand: (step, { context, label, progress }) => {
-    const chosen = chooseCardsWithin(
+    const chosen = chooseHandCardsToDiscard(
       context,
       listMatchingOrAll(context.state.hand, step.filter),
       step,
@@ -1558,7 +1569,8 @@ const operationRunners: {
       state.active === undefined
         ? []
         : listBenchMatchingOrAll(state, step.benchFilter),
-      `${label}: バトル場と入れ替えるベンチポケモン`
+      `${label}: バトル場と入れ替えるベンチポケモン`,
+      "newActive"
     );
     if (benched !== undefined) {
       progress.switchedOutPokemon = state.active;

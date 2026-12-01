@@ -257,6 +257,13 @@ const TURN_ORDERS = [
   ["secondPlayer", false],
 ] as const;
 
+/** 計測で回した 1 回の対戦。履歴を書き出すために、結果を試行の番号と先攻・後攻とともに持つ。 */
+export interface MeasuredGame {
+  readonly result: BattleStyleSoloPlayResult;
+  readonly trialIndex: number;
+  readonly wentFirst: boolean;
+}
+
 /** 1 デッキの計測の 1 単位(先攻 1 回と後攻 1 回)を回し、tally に足した新しい集計を返す。 */
 export function runDeckMeasurementUnit(
   options: {
@@ -264,6 +271,8 @@ export function runDeckMeasurementUnit(
     readonly deck: MeasuredDeck;
     readonly collectPokemonActions?: boolean;
     readonly measureNowEpochMilliseconds: () => number;
+    /** 対戦が 1 回終わるたびに呼ぶ。履歴を書き出す計測が、対戦の結果を集めるのに使う。 */
+    readonly observeGame?: (game: MeasuredGame) => void;
   },
   trialIndex: number,
   tally: DeckMeasurementTally
@@ -280,6 +289,7 @@ export function runDeckMeasurementUnit(
       options.measureNowEpochMilliseconds,
       actions?.observe
     );
+    options.observeGame?.({ result, trialIndex, wentFirst });
     next[turnOrder] = addResultToTally(
       next[turnOrder],
       result,

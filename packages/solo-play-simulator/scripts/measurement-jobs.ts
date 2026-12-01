@@ -6,6 +6,7 @@
 import type {
   CardSwapMeasurementTally,
   DeckMeasurementTally,
+  MeasuredGame,
   MeasurementRunOutcome,
   TurnOrderBaseSeeds,
 } from "../src/battle-style-solo-play-measurement.ts";
@@ -13,9 +14,17 @@ import { cardRecordTable } from "../src/card-record-table.ts";
 import { buildSwappedDeckCards, type CardSwap } from "../src/card-swap.ts";
 import type { Card } from "../src/cards.ts";
 import { buildDeck } from "../src/engine.ts";
-import type { LabeledFeatureSample } from "../src/learned-win-rate-evaluation.ts";
-import type { PlayingPolicySettingName } from "../src/playing-policy-candidates.ts";
+import {
+  type LabeledFeatureSample,
+  type LearnedWinRateModel,
+  listDeckCardNames,
+} from "../src/learned-win-rate-evaluation.ts";
+import type {
+  PlayingPolicyPreparation,
+  PlayingPolicySettingName,
+} from "../src/playing-policy-candidates.ts";
 import { RECORDED_DECKS } from "../src/recorded-decks.ts";
+import { findRecordedIdealBoard } from "../src/recorded-ideal-boards.ts";
 
 /**
  * Issue 70 の決定事項「カードの入れ替えの題材」。シロナのガブリアスex デッキで、ファイトゴング(048677)を 3 枚から 4 枚に、
@@ -39,6 +48,11 @@ export interface LearningDeck {
 export type MeasurementWorkerJob =
   | {
       readonly kind: "measureDeck";
+      /**
+       * 回した対戦の履歴を、番の最初の手札と場、番を終えた時点で残っていた行動とともに集めて返す。改善用の種の計測でだけ
+       * 真にする(判定用の種で回した対戦の履歴は読まない決まりのため)。
+       */
+      readonly collectGameHistories?: boolean;
       readonly collectPokemonActions?: boolean;
       readonly settingName: PlayingPolicySettingName;
       readonly deckCode: string;
@@ -83,6 +97,8 @@ export interface TrialIndexAssignment {
 export type MeasurementWorkerReport =
   | {
       readonly kind: "measureDeck";
+      /** 回した対戦(collectGameHistories が真のときだけ)。 */
+      readonly games?: readonly MeasuredGame[];
       readonly outcome: MeasurementRunOutcome<DeckMeasurementTally>;
     }
   | {
@@ -111,6 +127,24 @@ export interface JevRequestUsage {
 /** 今の時刻(エポックからのミリ秒)。複数のプロセスで同じ基準になる。 */
 export function measureNowEpochMilliseconds(): number {
   return performance.timeOrigin + performance.now();
+}
+
+/**
+ * 設定に渡す、デッキごとの入力と準備の結果を作る。理想の盤面は、デッキコードが指す記録済みのデッキのものを渡す(カードを
+ * 入れ替えた後のデッキにも、入れ替える前と同じ理想の盤面を渡す。主軸が変わらなければ書き直さない決まりのため)。
+ */
+export function buildPlayingPolicyPreparation(
+  deck: LearningDeck,
+  cards: readonly Card[],
+  learnedModel?: LearnedWinRateModel
+): PlayingPolicyPreparation {
+  const idealBoard = findRecordedIdealBoard(deck.deckCode);
+  return {
+    deckCardNames: listDeckCardNames(cards),
+    deckCards: cards,
+    ...(idealBoard === undefined ? {} : { idealBoard }),
+    ...(learnedModel === undefined ? {} : { learnedModel }),
+  };
 }
 
 /** デッキコードの 60 枚(入れ替えがあれば入れ替えた後)を作る。 */

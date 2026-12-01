@@ -270,6 +270,51 @@ describe("試しの点数での比べ方", () => {
   });
 });
 
+describe("手がかり", () => {
+  // シロナのフカマル(049092)をバトル場に、手札にラルトス(049714)。手がかりは、ラルトスをベンチに出す手を勧める
+  const buildBenchChoice = () =>
+    buildState({
+      active: buildRecordedCard("049092"),
+      hand: [buildRecordedCard("049714")],
+      random: createSeededRandom(1),
+    });
+  const playWithHint = (winRateWithBench: number, margin: number) => {
+    const state = buildBenchChoice();
+    const fixed = createFirstActionPolicy();
+    const policy = createPolicy(
+      // ベンチに出すと点数が winRateWithBench、出さないと 0.5
+      ({ state: tried }) => ({
+        prizeDifference: 0,
+        winRate: tried.bench.length > 0 ? winRateWithBench : 0.5,
+      }),
+      {
+        hint: {
+          choices: fixed,
+          chooseActiveAtSetup: () => undefined,
+          chooseAttack: () => undefined,
+          chooseTurnAction: ({ state: current }) => {
+            const [card] = current.hand;
+            return card === undefined
+              ? undefined
+              : { card, kind: "placeOnBench" };
+          },
+          margin,
+        },
+      }
+    );
+    policy.playTurn({ choices: policy, state });
+    return state.bench.length;
+  };
+
+  test("手がかりが勧める手の点数が、いちばん良い手との差の幅に収まるなら、手がかりの手を選ぶ", () => {
+    expect(playWithHint(0.46, 0.05)).toBe(1);
+  });
+
+  test("手がかりが勧める手の点数が、差の幅を超えて低いなら、点数がいちばん良い手を選ぶ", () => {
+    expect(playWithHint(0.44, 0.05)).toBe(0);
+  });
+});
+
 describe("ワザを試すときの先の進め方", () => {
   test("ワザを試した先は、サイドの判定と相手の番まで進めてから点数を出し、使わないときはサイドの判定の後の相手の番から続ける", () => {
     // ドラパルトex(049264)のファントムダイブは 200 ダメージ(相手のバトル場のダメージ 200 で、番の終わりにサイドを 2 枚取る。
