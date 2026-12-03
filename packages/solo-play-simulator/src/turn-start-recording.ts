@@ -7,7 +7,7 @@ import type { PlayingPolicy } from "./engine.ts";
 import type { GameState, PokemonInPlay } from "./state.ts";
 
 /** 同じ名前を「名前×枚数」にまとめて、最初に出てきた順に並べる。 */
-function summarizeNames(names: readonly string[]): string {
+export function summarizeNames(names: readonly string[]): string {
   const counts = new Map<string, number>();
   for (const name of names) {
     counts.set(name, (counts.get(name) ?? 0) + 1);

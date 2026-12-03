@@ -384,7 +384,7 @@ export function describeAction(state: GameState, action: PlayerAction): string {
  * 場のポケモンの場所の名前(「バトル場」「ベンチ 1」…)。index は listPokemonInPlay の並び(バトルポケモンがいれば先頭)。
  * 同じ名前のポケモンが場に複数いても、どのポケモンかを見分けられるように使う。
  */
-function describePlaceInPlayAt(state: GameState, index: number): string {
+export function describePlaceInPlayAt(state: GameState, index: number): string {
   if (state.active === undefined) {
     return `ベンチ ${index + 1}`;
   }

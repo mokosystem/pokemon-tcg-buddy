@@ -107,9 +107,14 @@ function findDuplicates(values: readonly string[]): string[] {
   ];
 }
 
+/** 記録のファイルの置き場所(src/card-records/ からの相対パス)。種類のディレクトリと、先頭のカード ID で決まる。 */
+export function resolveCardRecordPath(record: CardRecord): string {
+  return `${CARD_RECORD_DIRECTORIES[record.category]}/${record.cardIds[0]}.json`;
+}
+
 function findPlacementProblems(file: ParsedCardRecordFile): string[] {
   const { record } = file;
-  const expected = `${CARD_RECORD_DIRECTORIES[record.category]}/${record.cardIds[0]}.json`;
+  const expected = resolveCardRecordPath(record);
   return file.path === expected
     ? []
     : [

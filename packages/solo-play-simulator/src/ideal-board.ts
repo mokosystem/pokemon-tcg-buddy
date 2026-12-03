@@ -35,3 +35,16 @@ export function listBoardsInBuildOrder(
 ): readonly (readonly BoardCondition[])[] {
   return [...idealBoard.intermediateBoards, idealBoard.conditions];
 }
+
+const BOARD_POSITION_LABELS = {
+  active: "バトル場",
+  anywhere: "場(バトル場かベンチ)",
+  bench: "ベンチ",
+} as const;
+
+/** 理想の盤面の条件 1 つを、人が読む文にする。 */
+export function describeBoardCondition(condition: BoardCondition): string {
+  return condition.kind === "pokemonInPlay"
+    ? `${BOARD_POSITION_LABELS[condition.position]}に ${condition.pokemonName} が ${condition.count} 匹`
+    : `${condition.pokemonName} が、ワザ ${condition.attackName} を使えるエネルギーを持つ`;
+}

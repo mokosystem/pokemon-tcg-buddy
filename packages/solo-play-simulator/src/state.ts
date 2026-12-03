@@ -58,7 +58,8 @@ export interface RandomSource {
   nextFloat: () => number;
 }
 
-function compareCardIds(left: Card, right: Card): number {
+/** カード ID の昇順に並べるための比べ方。 */
+export function compareCardIds(left: Card, right: Card): number {
   if (left.cardId === right.cardId) {
     return 0;
   }
