@@ -29,6 +29,7 @@ import {
   type BattleTurn,
   GameState,
   HAND_SIZE_AT_SETUP,
+  joinCardNames,
   PRIZE_COUNT,
   type RandomSource,
 } from "./state.ts";
@@ -160,9 +161,13 @@ export function setupGame(
   state.draw(HAND_SIZE_AT_SETUP);
   while (!state.hand.some(isBasicPokemon)) {
     state.mulligans += 1;
+    state.record("最初の手札にたねポケモンが無いため引き直す");
     state.returnHandToDeck();
     state.draw(HAND_SIZE_AT_SETUP);
   }
+  state.record(
+    `最初の手札 ${state.hand.length} 枚: ${joinCardNames(state.hand)}`
+  );
   const active = policy.chooseActiveAtSetup(
     state,
     state.hand.filter(isBasicPokemon)

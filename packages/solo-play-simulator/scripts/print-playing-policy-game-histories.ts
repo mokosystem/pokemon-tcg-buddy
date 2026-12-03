@@ -18,12 +18,14 @@
 
 import { parseArgs } from "node:util";
 import type { BattleStyleSoloPlayResult } from "../src/engine.ts";
-import { listDeckCardNames } from "../src/learned-win-rate-evaluation.ts";
 import { PLAYING_POLICY_SETTINGS } from "../src/playing-policy-candidates.ts";
 import { deriveTrialSeed } from "../src/random.ts";
 import { runBattleStyleSoloPlayTrial } from "../src/simulate.ts";
 import { createPolicyRecordingUnusedActions } from "../src/unused-action-recording.ts";
-import { buildMeasuredDeckCards } from "./measurement-jobs.ts";
+import {
+  buildMeasuredDeckCards,
+  buildPlayingPolicyPreparation,
+} from "./measurement-jobs.ts";
 import {
   DECISION_REASON_HEADINGS,
   findTrainingGames,
@@ -135,10 +137,11 @@ for (const { deckCode, name: deckName } of decks) {
   const cards = buildMeasuredDeckCards({ deckCode });
   // biome-ignore lint/performance/noAwaitInLoops: 計測は 1 つずつ順に回し、前の計測が終わってから次を始める(並べると互いの時間を奪い、Issue 70 の決定事項「測る条件」の、計測のあいだにほかの重い処理を並行させない条件を破るため)
   const learnedModel = await prepareLearnedModelOfDeck(deckCode);
-  const preparation = {
-    deckCardNames: listDeckCardNames(cards),
-    ...(learnedModel === undefined ? {} : { learnedModel }),
-  };
+  const preparation = buildPlayingPolicyPreparation(
+    { deckCode },
+    cards,
+    learnedModel
+  );
   for (const [turnOrder, wentFirst, label] of [
     ["firstPlayer", true, "先攻"],
     ["secondPlayer", false, "後攻"],

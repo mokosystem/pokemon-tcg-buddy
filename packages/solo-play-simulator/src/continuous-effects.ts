@@ -652,16 +652,42 @@ function listUsableAttacks(
 export function listAttackCandidatesWithCosts(
   state: GameState,
   pokemon: PokemonInPlay
-): {
+): AttackCandidatesWithCosts {
+  return collectAttackCandidatesWithCosts(
+    state,
+    pokemon,
+    state.attacks.has(state.turn)
+  );
+}
+
+/**
+ * この番にワザをまだ使っていないとしたときの、pokemon のワザの候補とコスト(listAttackCandidatesWithCosts の、この番に
+ * ワザを使ったかを見ない形)。ワザの効果の途中で、次の番に使うワザに足りないエネルギーを数えるときに使う(この番に
+ * 使ったワザを見ると、候補が 2 回目に使えるワザだけになり、次の番に使うワザのコストを数えられない)。
+ */
+export function listAttackCandidatesWithCostsBeforeAttackOfTurn(
+  state: GameState,
+  pokemon: PokemonInPlay
+): AttackCandidatesWithCosts {
+  return collectAttackCandidatesWithCosts(state, pokemon, false);
+}
+
+export interface AttackCandidatesWithCosts {
   readonly candidates: {
     readonly cost: PokemonType[];
     readonly usable: UsableAttack;
   }[];
   readonly units: EnergyUnit[];
-} {
+}
+
+function collectAttackCandidatesWithCosts(
+  state: GameState,
+  pokemon: PokemonInPlay,
+  hasAttackedInTurn: boolean
+): AttackCandidatesWithCosts {
   const all = collectContinuousEffects(state);
   const applying = listCollectedApplyingTo(state, all, pokemon);
-  const usables = state.attacks.has(state.turn)
+  const usables = hasAttackedInTurn
     ? listSecondAttacks(applying, pokemon)
     : listUsableAttacks(state, applying, pokemon);
   return {

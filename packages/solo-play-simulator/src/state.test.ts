@@ -218,6 +218,11 @@ describe("にげる", () => {
     expect(formerActive.energies).toEqual([]);
     expect(state.countInDiscard("基本超エネルギー")).toBe(1);
     expect(() => state.retreat(formerActive, [])).toThrow(IllegalMove);
+    // 履歴には、誰がにげて、どのエネルギーをトラッシュし、誰と入れ替わったかを書く
+    expect(state.events.slice(-2)).toEqual([
+      "[2] たね がにげる(エネルギー 1 枚をトラッシュ: 基本超エネルギー)",
+      "[2] 入れ替え: たね をベンチに下げ、たね をバトル場に出す",
+    ]);
   });
 });
 
@@ -253,6 +258,10 @@ describe("山札の操作", () => {
     state.takeFromDeckTop(3, [STAGE1], "bottomOfDeck");
     expect(state.hand).toEqual([STAGE1]);
     expect(state.deck).toEqual([STADIUM, ENERGY, SUPPORTER]);
+    // 履歴には、見たカードと手札に加えたカードを書く
+    expect(state.events).toEqual([
+      "[2] 山札の上から 3 枚を見る(基本超エネルギー、1進化、サポート)。手札に加える: 1進化",
+    ]);
   });
 
   test("山札の上から見て加えるとき、同じカードが複数枚あっても選んだ 1 枚だけが手札に移る", () => {
@@ -530,6 +539,38 @@ describe("複製と混ぜ直し(探索が先を試すため)", () => {
     expect(countNames(state.deck)).toEqual(
       countNames([STAGE1, STAGE2, ENERGY, ENERGY])
     );
+  });
+
+  test("山札全体を見た後は、見えていないカードの混ぜ直しでもサイドの中身を変えず、複製もそれを覚えている", () => {
+    const state = stateWithUnseen(
+      [STAGE1, STAGE2, ENERGY, ENERGY],
+      [SUPPORTER]
+    );
+    expect(state.knowsPrizeContents).toBe(false);
+    state.noteWholeDeckSeen();
+    const trial = state.clone(createSeededRandom(5));
+    trial.remixUnseenCards();
+    expect(trial.prizes).toEqual([SUPPORTER]);
+    expect(countNames(trial.deck)).toEqual(
+      countNames([STAGE1, STAGE2, ENERGY, ENERGY])
+    );
+  });
+
+  test("山札にあるかもしれないカードは、山札全体を見るまではサイドのカードを含み、見た後は山札のカードだけになる", () => {
+    const state = stateWithUnseen([STAGE1, ENERGY], [SUPPORTER, STAGE2]);
+    expect(countNames(state.listCardsPossiblyInDeck())).toEqual(
+      countNames([STAGE1, ENERGY, SUPPORTER, STAGE2])
+    );
+    expect(state.isKnownToBeOnlyInPrizes(STAGE2.name)).toBe(false);
+    state.noteWholeDeckSeen();
+    expect(countNames(state.listCardsPossiblyInDeck())).toEqual(
+      countNames([STAGE1, ENERGY])
+    );
+    expect(state.isKnownToBeOnlyInPrizes(STAGE2.name)).toBe(true);
+    // 山札にもあるカードと、サイドに無いカードは、サイドにしか無いカードではない
+    state.deck.push(SUPPORTER);
+    expect(state.isKnownToBeOnlyInPrizes(SUPPORTER.name)).toBe(false);
+    expect(state.isKnownToBeOnlyInPrizes(STAGE1.name)).toBe(false);
   });
 
   test("山札全体を探しても、サイドの裏向きの位置だけで試し回しで取るカードは変わらない", () => {

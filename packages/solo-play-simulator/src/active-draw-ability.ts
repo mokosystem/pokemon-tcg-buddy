@@ -1,4 +1,4 @@
-import { canUseAbility } from "./card-effects.ts";
+import { canUseAbility, canUseAbilityOnceActive } from "./card-effects.ts";
 import { CardCategory, type Effect } from "./card-record-schema.ts";
 import type { EffectContext } from "./effect-choices.ts";
 import type { ActionOf } from "./player-actions.ts";
@@ -41,6 +41,25 @@ function chooseDrawOfPokemon(
       return { abilityName: ability.name, kind: "useAbility", pokemonIndex };
     }
   }
+}
+
+/** ベンチポケモン pokemon が、バトル場に出れば今使える、山札を引く以外の処理がない特性を持つか。 */
+export function holdsDrawUsableOnceActive(
+  context: EffectContext,
+  pokemon: PokemonInPlay
+): boolean {
+  if (pokemon.card.record.category !== CardCategory.Pokemon) {
+    return false;
+  }
+  return pokemon.card.record.abilities.some(
+    ({ name, translation }) =>
+      translation?.kind === "activatedInPlay" &&
+      canDrawWithoutEmptyingDeck(
+        translation.effect,
+        context.state.deck.length
+      ) &&
+      canUseAbilityOnceActive(context, pokemon, name)
+  );
 }
 
 /** バトル場を離れると使えなくなり、山札を引く以外の処理がない特性を選ぶ。 */

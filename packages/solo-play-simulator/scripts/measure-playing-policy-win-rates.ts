@@ -3,7 +3,10 @@
  * 1 回の対戦の時間を測る(Issue 70 の決定事項「測るもの」、Issue 77 の決定事項「到達の判定の計測」)。1 単位は先攻 1 回と
  * 後攻 1 回。デッキごとの結果に加えて、設定ごとに、測ったデッキをまとめた表を書く。
  *
- * 対戦の履歴は書かない。判定用の種で回した対戦は集計の数字だけを見る決まり(Issue 77 の決定事項「到達の判定の計測」)を保つため。
+ * 改善用の種で測ったときは、デッキごとに、負けた対戦のすべてと勝った対戦の一部の履歴も書く(開発責任者が読んで、おかしい手に
+ * 印と理由をつけるため。Issue 77 の決定事項「理想の盤面を入力にして、開発責任者と進める(2026-11-27)」)。判定用の種で測った
+ * ときは、対戦の履歴を書かない。判定用の種で回した対戦は集計の数字だけを見る決まり(Issue 77 の決定事項「到達の判定の計測」)を
+ * 保つため。
  *
  * bun run measure:playing-policy-win-rates -- --setting <設定> [--setting <設定>]… [--deck <デッキコード>]…
  *   [--seeds improvement|judgment] --processes <数> [--max-minutes <分>] [--max-units <単位の数>]
@@ -14,10 +17,12 @@
  * --max-units を渡すと、試行 0 から決まった数までを 1 回ずつ回すので、コードを変える前と後を同じ種の同じ対戦で測れる。
  */
 
+import { writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import {
   createEmptyDeckMeasurementTally,
   type DeckMeasurementTally,
+  type MeasuredGame,
   mergeDeckMeasurementTallies,
 } from "../src/battle-style-solo-play-measurement.ts";
 import {
@@ -25,6 +30,7 @@ import {
   type PlayingPolicySettingName,
 } from "../src/playing-policy-candidates.ts";
 import type { RecordedDeck } from "../src/recorded-decks.ts";
+import { formatGameHistoriesMarkdown } from "./game-history-markdown.ts";
 import {
   type MeasurementWorkerJob,
   type MeasurementWorkerReport,
@@ -145,6 +151,7 @@ function buildMeasureDeckJob(
 ): MeasurementWorkerJob {
   return {
     baseSeeds: seeds.baseSeeds,
+    collectGameHistories: seeds.purpose === "improvement",
     collectPokemonActions: seeds.purpose === "improvement",
     cutoffsEpochMilliseconds: [calculateCutoff(cutoffStartedAt, maxMinutes)],
     deckCode,
@@ -160,6 +167,7 @@ function buildMeasureDeckJob(
 /** プロセスごとの結果を、区切りまでに終わった単位の集計と、区切りの後に終わって捨てた単位の数にまとめる。 */
 function mergeMeasureDeckReports(reports: readonly MeasurementWorkerReport[]): {
   readonly discardedUnits: number;
+  readonly games: readonly MeasuredGame[];
   readonly tally: DeckMeasurementTally;
 } {
   const outcomes = reports.flatMap((report) =>
@@ -169,6 +177,9 @@ function mergeMeasureDeckReports(reports: readonly MeasurementWorkerReport[]): {
     discardedUnits: outcomes.reduce(
       (total, outcome) => total + outcome.discardedUnits,
       0
+    ),
+    games: reports.flatMap((report) =>
+      report.kind === "measureDeck" ? (report.games ?? []) : []
     ),
     tally: outcomes
       .map(
@@ -218,7 +229,7 @@ async function measureDeck(
     processCount
   );
   const wallMilliseconds = measureNowEpochMilliseconds() - startedAt;
-  const { discardedUnits, tally } = mergeMeasureDeckReports(reports);
+  const { discardedUnits, games, tally } = mergeMeasureDeckReports(reports);
   // 準備を始めてから計測を始めるまでの秒。準備の無い設定は持たない
   const preparationSeconds =
     preparation === undefined
@@ -263,6 +274,20 @@ async function measureDeck(
     outputDirectory,
     settingName,
   });
+  if (games.length > 0) {
+    // 履歴は、数字の出力と同じ名前に -game-histories を付けたファイルに書く
+    writeFileSync(
+      `${path}-game-histories.md`,
+      formatGameHistoriesMarkdown({
+        conditionLines: [
+          `- 設定: ${settingName}`,
+          ...formatConditionLines(settingName),
+        ],
+        games,
+        title: `対戦の履歴 ${settingName}(${deck.name}、デッキ ${deckCode})`,
+      })
+    );
+  }
   return {
     entry: { deckCode, deckName: deck.name, preparationSeconds, tally },
     path,

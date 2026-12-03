@@ -227,7 +227,7 @@ describe("ダメージときぜつ", () => {
       event.includes("ベンチの シロナのフカマル をトラッシュ")
     );
     const promoted = state.events.findIndex((event) =>
-      event.includes("バトル場に出す")
+      event.includes("空いたバトル場に")
     );
     expect(trimmed).toBeGreaterThanOrEqual(0);
     expect(trimmed).toBeLessThan(promoted);
