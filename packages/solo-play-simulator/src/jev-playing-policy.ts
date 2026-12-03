@@ -18,9 +18,8 @@ import { type EffectContext, firstCandidateChoices } from "./effect-choices.ts";
 import type { PlayingPolicy } from "./engine.ts";
 import { listDeckCardNames } from "./learned-win-rate-evaluation.ts";
 import {
-  describeAction,
+  describeActionWithPlaces,
   listAvailableActions,
-  type PlayerAction,
   performAction,
 } from "./player-actions.ts";
 import type { GameState, PokemonInPlay } from "./state.ts";
@@ -140,17 +139,6 @@ function describeCardRecord(record: CardRecord) {
   }
 }
 
-/**
- * 場のポケモンの場所の名前(「バトル場」「ベンチ 1」…)。index は listPokemonInPlay の並び(バトルポケモンがいれば先頭)。
- * 同じ名前のポケモンが場に複数いても、状態と選択肢の説明でどのポケモンかを見分けられるように使う。
- */
-function describePlaceAt(state: GameState, index: number): string {
-  if (state.active === undefined) {
-    return `ベンチ ${index + 1}`;
-  }
-  return index === 0 ? "バトル場" : `ベンチ ${index}`;
-}
-
 function describePokemon(
   state: GameState,
   pokemon: PokemonInPlay,
@@ -164,33 +152,6 @@ function describePokemon(
     place,
     ...(pokemon.tool === undefined ? {} : { tool: pokemon.tool.name }),
   };
-}
-
-/**
- * Jev に渡す選択肢の説明。場のポケモンを対象にする行動には場所の名前を、にげるにはトラッシュするエネルギーを書く。
- * ほかの行動は履歴と同じ説明(describeAction)にする。
- */
-function describeJevAction(state: GameState, action: PlayerAction): string {
-  const pokemonAt = (index: number) =>
-    `${describePlaceAt(state, index)} の ${state.listPokemonInPlay()[index]?.name ?? ""}`;
-  switch (action.kind) {
-    case "evolve":
-      return `${pokemonAt(action.targetIndex)} を ${action.card.name} に進化させる`;
-    case "attachEnergy":
-    case "attachTool":
-      return `${action.card.name} を ${pokemonAt(action.targetIndex)} につける`;
-    case "useAbility":
-      return `${pokemonAt(action.pokemonIndex)} の特性 ${action.abilityName}`;
-    case "retreat": {
-      const discarded =
-        action.energiesToDiscard.length === 0
-          ? "トラッシュするエネルギーなし"
-          : `トラッシュするエネルギー: ${action.energiesToDiscard.map((card) => card.name).join("、")}`;
-      return `ベンチ ${action.benchIndex + 1} の ${state.bench[action.benchIndex]?.name ?? ""} ににげる(${discarded})`;
-    }
-    default:
-      return describeAction(state, action);
-  }
 }
 
 /** Jev に渡す状態。山札の順とサイドの中身は渡さない(Issue 70 の決定事項「測る条件」の 2 つ目)。 */
@@ -310,7 +271,9 @@ export function createJevPlayingPolicy(options: {
             chooseIndex(
               state,
               "対戦風の一人回しで勝率が最も高くなるように、この番に次に行う行動を 1 つ選ぶ。「番を終える」を選ぶと、ワザを選ぶところへ進む",
-              actions.map((candidate) => describeJevAction(state, candidate))
+              actions.map((candidate) =>
+                describeActionWithPlaces(state, candidate)
+              )
             )
           ];
         if (action === undefined || action.kind === "endTurn") {
