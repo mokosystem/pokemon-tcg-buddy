@@ -278,6 +278,47 @@ describe("山札の操作", () => {
     );
   });
 
+  test("山札の上から見てエネルギーをつけるとき、見たカードの行を、つけたエネルギーの行より前に書く", () => {
+    const state = stateWith([], [ENERGY, STAGE1, SUPPORTER, STADIUM]);
+    state.attachFromDeckTop(3, [ENERGY], activeOf(state), "bottomOfDeck");
+    expect(state.events).toEqual([
+      "[2] 山札の上から 3 枚を見る(基本超エネルギー、1進化、サポート)",
+      "[2] エネルギー 基本超エネルギー を たね につける(山札の上から)",
+    ]);
+  });
+
+  test("山札の上から見てエネルギーをつけるとき、つけるカードが 0 枚でも、見たカードの行を書く", () => {
+    const state = stateWith([], [STAGE1, SUPPORTER, STADIUM]);
+    state.attachFromDeckTop(2, [], activeOf(state), "bottomOfDeck");
+    expect(state.events).toEqual([
+      "[2] 山札の上から 2 枚を見る(1進化、サポート)",
+    ]);
+  });
+
+  test("山札の上から見てエネルギーをそれぞれのポケモンにつけるとき、見たカードの行を、つけたエネルギーの行より前に書く", () => {
+    const state = stateWith([], [ENERGY, STAGE1, ENERGY, STADIUM]);
+    const active = activeOf(state);
+    state.attachFromDeckTopToEach(
+      3,
+      [
+        { energy: ENERGY, target: active },
+        { energy: ENERGY, target: active },
+      ],
+      "bottomOfDeck"
+    );
+    expect(state.events).toEqual([
+      "[2] 山札の上から 3 枚を見る(基本超エネルギー、1進化、基本超エネルギー)",
+      "[2] エネルギー 基本超エネルギー を たね につける(山札の上から)",
+      "[2] エネルギー 基本超エネルギー を たね につける(山札の上から)",
+    ]);
+  });
+
+  test("山札の上から見てエネルギーをそれぞれのポケモンにつけるとき、つけるカードが 0 枚でも、山札にある分だけ見たカードの行を書く", () => {
+    const state = stateWith([], [STAGE1]);
+    state.attachFromDeckTopToEach(4, [], "bottomOfDeck");
+    expect(state.events).toEqual(["[2] 山札の上から 1 枚を見る(1進化)"]);
+  });
+
   test("バトル場のポケモンを山札に戻すと、ついているカードごと戻りバトル場が空になる", () => {
     const state = stateWith([ENERGY, STAGE1], []);
     const active = activeOf(state);

@@ -728,6 +728,7 @@ export class GameState {
     if (!chosen.every(isEnergy)) {
       throw new IllegalMove("エネルギーではないカードをつけようとした");
     }
+    this.recordCardsLookedAtDeckTop(lookCount);
     for (const energy of this.removeFromDeckTop(
       lookCount,
       chosen,
@@ -750,6 +751,7 @@ export class GameState {
     if (!assignments.every(({ energy }) => isEnergy(energy))) {
       throw new IllegalMove("エネルギーではないカードをつけようとした");
     }
+    this.recordCardsLookedAtDeckTop(lookCount);
     this.removeFromDeckTop(
       lookCount,
       assignments.map(({ energy }) => energy),
@@ -762,6 +764,18 @@ export class GameState {
         `エネルギー ${energy.name} を ${target.name} につける(山札の上から)`
       );
     }
+  }
+
+  /**
+   * 山札の上から見てエネルギーをつける操作で、見たカードを履歴に書く。つけるカードが 0 枚でも書く。見た中に条件に合う
+   * カードが無いと選択の問い合わせが起きず、履歴に書かないと、手を選ぶ側が見たカードを受け取る場所が無いため
+   * (Issue 85 の決定事項「返す場面」)。山札が足りなければ、ある分だけを書く。
+   */
+  private recordCardsLookedAtDeckTop(lookCount: number): void {
+    const looked = this.deck.slice(0, lookCount);
+    this.record(
+      `山札の上から ${looked.length} 枚を見る(${joinCardNames(looked)})`
+    );
   }
 
   /**
