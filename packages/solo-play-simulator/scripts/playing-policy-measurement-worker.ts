@@ -29,7 +29,7 @@ import {
 } from "../src/playing-policy-candidates.ts";
 import { deriveTrialSeed } from "../src/random.ts";
 import { createPolicyRecordingTurnStart } from "../src/turn-start-recording.ts";
-import { createPolicyRecordingUnusedActions } from "../src/unused-action-recording.ts";
+import { createPolicyRecordingUnusedAttacks } from "../src/unused-action-recording.ts";
 import { createJevChoiceRequester } from "./jev-choice-request.ts";
 import {
   buildMeasuredDeckCards,
@@ -49,8 +49,8 @@ function readLearnedModel(path: string | undefined) {
 }
 
 /**
- * 設定の名前とデッキと学習の結果から、計測で回すデッキの材料を作る。recordsHistory が真なら、番の最初の手札と場、番を終えた
- * 時点で残っていた行動を履歴に書く(手の選び方は変わらない)。
+ * 設定の名前とデッキと学習の結果から、計測で回すデッキの材料を作る。recordsHistory が真なら、番の最初の手札と場、
+ * 使わなかったワザを履歴に書く(手の選び方は変わらない)。
  */
 function buildMeasuredDeck(
   settingName: PlayingPolicySettingName,
@@ -75,7 +75,7 @@ function buildMeasuredDeck(
       );
       return recordsHistory
         ? createPolicyRecordingTurnStart(
-            createPolicyRecordingUnusedActions(policy)
+            createPolicyRecordingUnusedAttacks(policy)
           )
         : policy;
     },

@@ -10,14 +10,26 @@ import { type GameState, IllegalMove, type PokemonInPlay } from "./state.ts";
 export interface CardChoiceRequest {
   readonly candidates: readonly Card[];
   /**
+   * 同じ効果の、この後の選択で候補になるカード(山札から、たねポケモン・1 進化・2 進化を順に選ぶ効果など)。選ぶ側が、後の
+   * 選択で加えられるカードと組になるカードを選べるようにする。後の選択に候補が無い依頼には付けない。
+   */
+  readonly candidatesOfLaterChoices?: readonly Card[];
+  /**
    * トラッシュした枚数でワザのダメージが決まる選択(メガリザードンXex の「インフェルノX」。カードの記録 048353)。ポケモンごとに
    * 分けて問い合わせるので、このワザでここまでに選んだ枚数(chosenSoFar)と、この後のポケモンから選べる枚数
    * (choosableLater)、1 枚あたりのダメージ(damagePerCard)を渡す。選ぶ側が、取れるサイドが増えない分を残せるようにする。
+   * 候補のエネルギーがついているポケモン(holder)と、この後に問い合わせるポケモンごとの選べる枚数(laterHolders)も渡す。
+   * 選ぶ側が、どのポケモンのエネルギーを残すかを決められるようにする。
    */
   readonly discardsForDamage?: {
     readonly choosableLater: number;
     readonly chosenSoFar: number;
     readonly damagePerCard: number;
+    readonly holder: PokemonInPlay;
+    readonly laterHolders: readonly {
+      readonly choosableCount: number;
+      readonly pokemon: PokemonInPlay;
+    }[];
   };
   /**
    * 山札を探した選択は true、上から見たカードの中での選択は "top"。探索で残りの山札とサイドを混ぜ直せるかを区別する
@@ -38,10 +50,14 @@ export interface CardChoiceRequest {
 }
 
 /**
- * 選んだポケモンに何が起きるか。energyRecipient はエネルギーをつける先、newActive はバトル場に出るポケモン。選ぶ側が、
- * 起きることに合うポケモンから選べるようにする。ほかの選択(つけ替える元、手札に戻すポケモンなど)には付けない。
+ * 選んだポケモンに何が起きるか。energyRecipient はエネルギーをつける先、newActive はバトル場に出るポケモン、
+ * returnedToHand は、ついているカードごと手札に戻るポケモン。選ぶ側が、起きることに合うポケモンから選べるようにする。
+ * ほかの選択(つけ替える元など)には付けない。
  */
-export type PokemonChoiceRole = "energyRecipient" | "newActive";
+export type PokemonChoiceRole =
+  | "energyRecipient"
+  | "newActive"
+  | "returnedToHand";
 
 export interface PokemonChoiceRequest {
   readonly candidates: readonly PokemonInPlay[];
@@ -143,6 +159,9 @@ export function chooseCards(
 ): readonly Card[] {
   if (request.fromDeck) {
     context.state.noteUncertainOutcome();
+  }
+  if (request.fromDeck === true) {
+    context.state.noteWholeDeckSeen();
   }
   if (request.maxCount === 0) {
     return [];

@@ -22,6 +22,9 @@ import {
 import { createSeededRandom } from "./random.ts";
 import {
   createSearchPolicy,
+  isClearlyBetter,
+  pickBestCandidate,
+  type SearchHint,
   type SearchOptions,
   type SearchPolicy,
   type TrialScore,
@@ -312,6 +315,249 @@ describe("手がかり", () => {
 
   test("手がかりが勧める手の点数が、差の幅を超えて低いなら、点数がいちばん良い手を選ぶ", () => {
     expect(playWithHint(0.44, 0.05)).toBe(0);
+  });
+
+  test("手がかりが、対戦の準備で手札に持っておくと決めたたねポケモンは、ベンチに出す組の候補から除く", () => {
+    // シロナのフカマル(049092)とラルトス(049714)が最初の手札。ベンチに出すほうが点数が高くても、手がかりが手札に
+    // 持っておくと決めたラルトスは、ベンチに出さない(バトル場には出せる)
+    const gible = buildRecordedCard("049092");
+    const ralts = buildRecordedCard("049714");
+    const benchWith = (keepsInHandAtSetup?: (card: Card) => boolean) => {
+      const state = buildState({
+        deck: Array.from({ length: 12 }, () => buildRecordedCard("049463")),
+        hand: [gible, ralts],
+        random: createSeededRandom(1),
+      });
+      const policy = createPolicy(
+        ({ state: tried }) => scoreOf(tried.bench.length > 0 ? 0.9 : 0.5),
+        {
+          hint: {
+            choices: createFirstActionPolicy(),
+            chooseActiveAtSetup: () => gible,
+            chooseAttack: () => undefined,
+            chooseTurnAction: () => undefined,
+            margin: 0.05,
+            ...(keepsInHandAtSetup === undefined ? {} : { keepsInHandAtSetup }),
+          },
+        }
+      );
+      const active = policy.chooseActiveAtSetup(state, [gible, ralts]);
+      return {
+        active: active.name,
+        bench: namesOf(
+          policy.chooseBenchAtSetup(
+            state,
+            [gible, ralts].filter((card) => card !== active)
+          )
+        ),
+      };
+    };
+    expect(benchWith()).toEqual({
+      active: "シロナのフカマル",
+      bench: ["ラルトス"],
+    });
+    expect(benchWith((card) => card === ralts)).toEqual({
+      active: "ラルトス",
+      bench: ["シロナのフカマル"],
+    });
+  });
+
+  test("手がかりが勧めていない、手放すものがある手は、手放すものが無い手より差の幅を超えて良いときだけ選ぶ。ほかの手は点数で選ぶ", () => {
+    const noRecommendation: SearchHint = {
+      choices: createFirstActionPolicy(),
+      chooseActiveAtSetup: () => undefined,
+      chooseAttack: () => undefined,
+      chooseTurnAction: () => undefined,
+      margin: 0.05,
+      // 手札からのエネルギーを、手放すものがある手とする
+      needsClearGain: (_, action) => action.kind === "attachEnergy",
+    };
+    // シロナのフカマル(049092)をバトル場に、手札に基本超エネルギー(049463)
+    const attachWith = (winRateWithEnergy: number) => {
+      const state = buildState({
+        active: buildRecordedCard("049092"),
+        hand: [buildRecordedCard("049463")],
+        random: createSeededRandom(1),
+      });
+      const policy = createPolicy(
+        ({ state: tried }) =>
+          scoreOf(
+            (tried.active?.energies.length ?? 0) > 0 ? winRateWithEnergy : 0.5
+          ),
+        { hint: noRecommendation }
+      );
+      policy.playTurn({ choices: policy, state });
+      return activeOf(state).energies.length;
+    };
+    expect(attachWith(0.54)).toBe(0);
+    expect(attachWith(0.56)).toBe(1);
+    // ベンチに出す手は、勧めが無くても、番を終えるより点数が高ければ選ぶ
+    const state = buildBenchChoice();
+    const policy = createPolicy(
+      ({ state: tried }) => scoreOf(tried.bench.length > 0 ? 0.54 : 0.5),
+      { hint: noRecommendation }
+    );
+    policy.playTurn({ choices: policy, state });
+    expect(state.bench).toHaveLength(1);
+    // 番を終える手より良くても、手放すものが無い手(ベンチに出す)と差が無ければ、エネルギーをつけない。番を終える手は
+    // 残りの手を打たずに終えるので、ほかの手はどれも、番を終える手より良く見える
+    const both = buildState({
+      active: buildRecordedCard("049092"),
+      hand: [buildRecordedCard("049463"), buildRecordedCard("049714")],
+      random: createSeededRandom(1),
+    });
+    const bothPolicy = createPolicy(
+      ({ resumePoint }) => scoreOf(resumePoint === "ownTurnAttack" ? 0.3 : 0.6),
+      { hint: noRecommendation }
+    );
+    bothPolicy.playTurn({ choices: bothPolicy, state: both });
+    expect(activeOf(both).energies).toHaveLength(0);
+  });
+
+  test("効果の中の選択を試すとき、それより後の選択は手がかりの選び方で続ける", () => {
+    // ポケモン回収サイクロン(049380)でバトルポケモンを手札に戻すと、次にバトル場に出すベンチポケモンを選ぶ。
+    // 点数は、ラルトス(049714)がバトル場なら 1、ヒトカゲ(048351)がバトル場なら 0.4、バトル場が変わらなければ 0.5。
+    // 「バトルポケモンを戻す」を試すときに、出すポケモンを候補の先頭(ヒトカゲ)で決めると 0.4 になり、戻す手が選ばれない
+    const cyclone = buildRecordedCard("049380");
+    const state = buildState({
+      active: buildRecordedCard("049092"),
+      bench: [buildRecordedCard("048351"), buildRecordedCard("049714")],
+      hand: [cyclone],
+      random: createSeededRandom(1),
+    });
+    const fixed = createFirstActionPolicy();
+    const policy = createPolicy(
+      ({ state: tried }) => {
+        const name = tried.active?.name;
+        if (name === "ラルトス") {
+          return scoreOf(1);
+        }
+        return scoreOf(name === "ヒトカゲ" ? 0.4 : 0.5);
+      },
+      {
+        hint: {
+          choices: {
+            ...fixed,
+            // バトル場に出すポケモンは、候補の最後(ラルトス)を勧める
+            choosePokemon: (_, request) =>
+              request.role === "newActive"
+                ? request.candidates.slice(-1)
+                : request.candidates.slice(0, request.maxCount),
+          },
+          chooseActiveAtSetup: () => undefined,
+          chooseAttack: () => undefined,
+          chooseTurnAction: () => undefined,
+          margin: 0.05,
+        },
+      }
+    );
+    policy.performTurnAction(
+      { choices: policy, state },
+      { card: cyclone, kind: "playTrainer" }
+    );
+    expect(namesOf(state.hand)).toEqual(["シロナのフカマル"]);
+    expect(activeOf(state).name).toBe("ラルトス");
+  });
+
+  test("行動を試すときの効果の中の選択は、手がかりの選び方で決める(候補ごとに試した中のいちばん良い点数を、行動の点数にしない)", () => {
+    // ポケパッド(050743)は山札からルールを持たないポケモンを 1 枚加える。点数は、手札にラルトス(049714)があれば 1、
+    // 無ければ 0.5。候補を同じ山札の並びで試して選ぶと、ポケパッドを使う手は、いつも「いちばん点数の高い候補」の点数に
+    // なる。選択のある手が、選択の無い手より構造的に高く出ないよう、手がかりの選び方で決める
+    const pokePad = buildRecordedCard("050743");
+    const fixed = createFirstActionPolicy();
+    const usesPokePadWhenHintGains = (cardName: string): boolean => {
+      const state = buildState({
+        active: buildRecordedCard("049092"),
+        deck: [
+          ...Array.from({ length: 6 }, () => buildRecordedCard("048351")),
+          ...Array.from({ length: 6 }, () => buildRecordedCard("049714")),
+        ],
+        hand: [pokePad],
+        random: createSeededRandom(1),
+      });
+      const policy = createPolicy(
+        ({ state: tried }) =>
+          scoreOf(
+            tried.hand.some((card) => card.name === "ラルトス") ? 1 : 0.5
+          ),
+        {
+          hint: {
+            choices: {
+              ...fixed,
+              chooseCards: (_, request) =>
+                request.candidates
+                  .filter((card) => card.name === cardName)
+                  .slice(0, 1),
+            },
+            chooseActiveAtSetup: () => undefined,
+            chooseAttack: () => undefined,
+            chooseTurnAction: () => undefined,
+            margin: 0.05,
+          },
+        }
+      );
+      policy.playTurn({ choices: policy, state });
+      return !state.hand.includes(pokePad);
+    };
+    // 手がかりがヒトカゲ(048351)を加えるなら、ポケパッドを使う手の点数は、番を終える手と同じ 0.5 で、使わない
+    expect(usesPokePadWhenHintGains("ヒトカゲ")).toBe(false);
+    expect(usesPokePadWhenHintGains("ラルトス")).toBe(true);
+  });
+});
+
+describe("点数の差が確かか", () => {
+  const scoreWithSamples = (samples: readonly number[]): TrialScore => ({
+    prizeDifference: 0,
+    samples,
+    winRate:
+      samples.reduce((total, value) => total + value, 0) / samples.length,
+  });
+
+  test("同じ種どうしの差がどの種でも同じ向きに出ていれば、確かな差とみなす", () => {
+    expect(
+      isClearlyBetter(
+        scoreWithSamples([0.9, 0.8, 0.7, 0.9]),
+        scoreWithSamples([0.6, 0.5, 0.45, 0.6])
+      )
+    ).toBe(true);
+  });
+
+  test("平均が高くても、種ごとの差が大きくぶれていれば、確かな差とみなさない", () => {
+    // 平均は 0.6 と 0.5。種ごとの差は +1、-1、+1、-0.6 と向きがそろわない
+    expect(
+      isClearlyBetter(
+        scoreWithSamples([1, 0, 1, 0.4]),
+        scoreWithSamples([0, 1, 0, 1])
+      )
+    ).toBe(false);
+  });
+
+  test("種ごとの点数が無いときは、比べられないので確かな差とみなす", () => {
+    expect(isClearlyBetter(scoreOf(0.6), scoreOf(0.5))).toBe(true);
+  });
+
+  test("手がかりが勧める候補を覆すのは、新しい種で試し直しても確かに良いときだけ", () => {
+    // 候補が多いと、同じ種で比べても、たまたま高く出た候補が 1 つは出る。選ぶのに使っていない種で試し直して確かめる
+    const first = new Map([
+      ["勧める候補", scoreWithSamples([0.5, 0.5, 0.5, 0.5])],
+      ["たまたま高く出た候補", scoreWithSamples([0.9, 0.8, 0.9, 0.8])],
+    ]);
+    const pickWhenRescored = (rescored: readonly number[]): string =>
+      pickBestCandidate(
+        [...first.keys()],
+        (candidate) => first.get(candidate) ?? scoreOf(0),
+        "none",
+        {
+          isHinted: (candidate) => candidate === "勧める候補",
+          margin: 0.05,
+          rescore: (candidate) =>
+            candidate === "勧める候補"
+              ? scoreWithSamples([0.5, 0.5, 0.5, 0.5])
+              : scoreWithSamples(rescored),
+        }
+      );
+    expect(pickWhenRescored([0.5, 0.4, 0.6, 0.5])).toBe("勧める候補");
+    expect(pickWhenRescored([0.9, 0.8, 0.9, 0.8])).toBe("たまたま高く出た候補");
   });
 });
 

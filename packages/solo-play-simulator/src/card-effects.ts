@@ -129,7 +129,15 @@ export function playTrainerFromHand(context: EffectContext, card: Card): void {
       knockOutOwnPokemonAtOrAboveMaxHp(context, "ownCardEffect");
       return;
   }
-  for (const cardEffect of findCardEffects(card, "whenPlayed")) {
+  const effects = findCardEffects(card, "whenPlayed");
+  if (effects.length === 0) {
+    // 相手の場や手札に働く効果だけのカード(カードの記録の excludedEffects)は、使っても何も起きない。履歴を読む人が
+    // 結果の行が無い理由を読み取れるように、そのことを履歴に書く
+    state.record(
+      `${card.name}: 対戦風の一人回しでは効果を扱わないカードのため、何も起きない`
+    );
+  }
+  for (const cardEffect of effects) {
     runEffect(
       context,
       cardEffect.effect,
@@ -174,7 +182,7 @@ export function useStadiumEffect(context: EffectContext): void {
     throw new IllegalMove("スタジアムの効果は今使えない");
   }
   context.state.hasUsedStadiumEffect = true;
-  context.state.record(`スタジアムの効果 ${stadium.name}`);
+  context.state.record(`スタジアム ${stadium.name} の効果を使う`);
   for (const cardEffect of findCardEffects(stadium, "activatedOncePerTurn")) {
     runEffect(
       context,
@@ -210,16 +218,63 @@ export function canUseAbility(
   ) {
     return false;
   }
-  const isUsedUp =
-    (translation.usageLimit === "oncePerTurnPerPokemon" &&
-      pokemon.abilitiesUsedThisTurn.has(abilityName)) ||
-    (translation.usageLimit === "oncePerTurnPerAbilityName" &&
-      state.abilityNamesUsedThisTurn.includes(abilityName));
   return (
-    !isUsedUp &&
+    !isAbilityUsedUp(state, pokemon, abilityName) &&
     canStartEffect(
       state,
       translation.effect,
+      { card: pokemon.card, pokemon },
+      undefined
+    )
+  );
+}
+
+/** pokemon の特性 abilityName を、1 回の番に使える回数まで、この番にもう使ったか。 */
+function isAbilityUsedUp(
+  state: GameState,
+  pokemon: PokemonInPlay,
+  abilityName: string
+): boolean {
+  const translation = findAbilityTranslation(pokemon.card, abilityName);
+  if (translation?.kind !== "activatedInPlay") {
+    return false;
+  }
+  return (
+    (translation.usageLimit === "oncePerTurnPerPokemon" &&
+      pokemon.abilitiesUsedThisTurn.has(abilityName)) ||
+    (translation.usageLimit === "oncePerTurnPerAbilityName" &&
+      state.abilityNamesUsedThisTurn.includes(abilityName))
+  );
+}
+
+/**
+ * ベンチポケモン pokemon が、バトル場に出れば、特性 abilityName を今使えるか。使う条件のうち「自分がバトル場にいる」を
+ * 満たしたものとして、残りの条件と、1 回の番に使える回数を確かめる。この条件を持たない特性は偽。
+ */
+export function canUseAbilityOnceActive(
+  context: EffectContext,
+  pokemon: PokemonInPlay,
+  abilityName: string
+): boolean {
+  const { state } = context;
+  const translation = findAbilityTranslation(pokemon.card, abilityName);
+  if (
+    translation?.kind !== "activatedInPlay" ||
+    !state.bench.includes(pokemon) ||
+    isAbilityNegated(state, pokemon)
+  ) {
+    return false;
+  }
+  const { useConditions } = translation.effect;
+  const otherConditions = useConditions.filter(
+    ({ condition }) => condition !== "selfIsActive"
+  );
+  return (
+    otherConditions.length < useConditions.length &&
+    !isAbilityUsedUp(state, pokemon, abilityName) &&
+    canStartEffect(
+      state,
+      { ...translation.effect, useConditions: otherConditions },
       { card: pokemon.card, pokemon },
       undefined
     )
@@ -281,7 +336,7 @@ export function useAbilityFromHand(
   ) {
     throw new IllegalMove(`${card.name} の特性 ${abilityName} は今使えない`);
   }
-  markAbilityUsed(context.state, undefined, abilityName);
+  markAbilityUsed(context.state, undefined, abilityName, card);
   runEffect(
     context,
     translation.effect,
@@ -506,19 +561,23 @@ function chooseEnergiesToDiscardForDamage(
   const chosenHolders = holders.filter(({ pokemon }) =>
     chosenPokemon.includes(pokemon)
   );
-  let choosableLater = chosenHolders.reduce(
-    (total, { energies }) => total + energies.length,
-    0
-  );
   const chosen: EnergyToDiscard[] = [];
-  for (const { energies, pokemon } of chosenHolders) {
-    choosableLater -= energies.length;
+  for (const [index, { energies, pokemon }] of chosenHolders.entries()) {
+    const laterHolders = chosenHolders.slice(index + 1).map((later) => ({
+      choosableCount: later.energies.length,
+      pokemon: later.pokemon,
+    }));
     const chosenOfPokemon = chooseCards(context, {
       candidates: energies,
       discardsForDamage: {
-        choosableLater,
+        choosableLater: laterHolders.reduce(
+          (total, { choosableCount }) => total + choosableCount,
+          0
+        ),
         chosenSoFar: chosen.length,
         damagePerCard: damage.unit,
+        holder: pokemon,
+        laterHolders,
       },
       maxCount: energies.length,
       minCount: 0,
@@ -553,11 +612,11 @@ export function useAttack(context: EffectContext, chosen: UsableAttack): void {
   state.observePokemonAction?.("attacks", active.card);
   if (state.attacks.has(state.turn)) {
     state.hasUsedSecondAttack = true;
-    state.record(`2 回目のワザ ${attackName}`);
+    state.record(`${active.name} が 2 回目のワザ ${attackName} を使う`);
   } else {
     state.attacks.set(state.turn, usable.attack.name);
     state.firstAttackerThisTurn = active;
-    state.record(`ワザ ${attackName}`);
+    state.record(`${active.name} がワザ ${attackName} を使う`);
   }
   if (usable.discardsDeckTopFirst) {
     state.discardFromDeckTop(1);
@@ -583,7 +642,7 @@ export function useAttack(context: EffectContext, chosen: UsableAttack): void {
       state.discardAttachedEnergy(pokemon, energy);
     }
     state.record(
-      `${attackName}: エネルギー ${energiesToDiscard.length} 枚をトラッシュ`
+      `${attackName}: エネルギー ${energiesToDiscard.length} 枚をトラッシュ(${energiesToDiscard.map(({ energy, pokemon }) => `${pokemon.name} の ${energy.name}`).join("、")})`
     );
   }
   const { effect } = usable.attack;

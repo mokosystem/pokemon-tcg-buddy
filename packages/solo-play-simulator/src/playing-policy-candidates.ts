@@ -26,6 +26,7 @@ import {
   chooseEnergyAttachmentTowardIdealBoard,
   createIdealBoardHint,
   createIdealBoardPlayout,
+  filterTurnActionsTowardIdealBoard,
 } from "./ideal-board-playout.ts";
 import {
   createLearnedEvaluationTrialScorer,
@@ -36,6 +37,7 @@ import {
   listAvailableAbilityActions,
   listAvailableHandActions,
   listAvailableRetreatActions,
+  type PlayerAction,
   performAction,
 } from "./player-actions.ts";
 import { createPlayoutTrialScorer } from "./playout-trial-scorers.ts";
@@ -375,13 +377,22 @@ function createImprovementSearch(
   scoreTrial: TrialScorer,
   parameters: PlayingPolicyParameters,
   policySeed: number,
-  hint?: SearchHint
+  hint?: SearchHint,
+  filterActions: (
+    context: EffectContext,
+    actions: readonly PlayerAction[]
+  ) => readonly PlayerAction[] = (_, actions) => actions,
+  chooseLastAction?: (context: EffectContext) => PlayerAction | undefined
 ) {
   return createSearchPolicy({
-    chooseBeforeEndingTurn: chooseDrawBeforeEndingTurn,
+    chooseBeforeEndingTurn: (context) =>
+      chooseDrawBeforeEndingTurn(context) ?? chooseLastAction?.(context),
     chooseBeforeSearch: chooseActiveDraw,
     filterTurnActions: (context, actions) =>
-      deferSwitchBeforeDrawing(context, actions, policySeed),
+      filterActions(
+        context,
+        deferSwitchBeforeDrawing(context, actions, policySeed)
+      ),
     ...(hint === undefined ? {} : { hint }),
     prefersOptionalDeckSearch: true,
     prepareWinningAttack: (state) =>
@@ -526,6 +537,8 @@ function createIdealBoardSearchSetting(
       const guide = createGuideOfPreparation(preparation);
       const createPlayoutPolicy = (seed: number) =>
         createIdealBoardPlayout(guide, seed);
+      const { hintMargin: margin } = parameters;
+      const idealBoardHint = createIdealBoardHint(guide);
       const base = createImprovementSearch(
         blendWithLearnedEvaluation(
           preparation,
@@ -534,9 +547,12 @@ function createIdealBoardSearchSetting(
         ),
         parameters,
         policySeed,
-        parameters.hintMargin === undefined
+        margin === undefined ? undefined : { ...idealBoardHint, margin },
+        margin === undefined
           ? undefined
-          : { ...createIdealBoardHint(guide), margin: parameters.hintMargin }
+          : (context, actions) =>
+              filterTurnActionsTowardIdealBoard(guide, context, actions),
+        margin === undefined ? undefined : idealBoardHint.chooseBeforeEndingTurn
       );
       return {
         ...base,

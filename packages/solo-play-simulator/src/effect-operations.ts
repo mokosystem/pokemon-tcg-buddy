@@ -51,6 +51,7 @@ import {
   type CardSource,
   DAMAGE_PER_COUNTER,
   type GameState,
+  joinCardNames,
   type PokemonInPlay,
 } from "./state.ts";
 
@@ -989,6 +990,8 @@ function searchDeckIntoHandFromOneOfPicks(
     )) {
       state.takeFromDeckToHand(card);
     }
+  } else {
+    state.record(`${label}: 山札から手札に加えたカードはない`);
   }
   state.shuffleDeck();
 }
@@ -1140,7 +1143,7 @@ function discardEnergyAttachedToHolder(
     context.state.discardAttachedEnergy(holder, energy);
   }
   context.state.record(
-    `${label}: ${holder.name} のエネルギー ${chosen.length} 枚をトラッシュ`
+    `${label}: ${holder.name} のエネルギー ${chosen.length} 枚をトラッシュ(${joinCardNames(chosen)})`
   );
 }
 
@@ -1286,10 +1289,7 @@ const operationRunners: {
     context.state.discardFromHand(chosen);
     progress.discardedCount += chosen.length;
   },
-  discardHand: (_, { context, label }) => {
-    context.state.record(
-      `${label}: 手札 ${context.state.hand.length} 枚をトラッシュ`
-    );
+  discardHand: (_, { context }) => {
     context.state.discardHand();
   },
   discardSelf: (_, { context, label, source }) => {
@@ -1306,8 +1306,10 @@ const operationRunners: {
   },
   drawCards: (step, { context, label, progress }) => {
     const count = calculateDrawCount(step.count, context.state, progress);
-    context.state.draw(count);
-    context.state.record(`${label}: ${count} 枚引く`);
+    const drawn = context.state.draw(count);
+    context.state.record(
+      `${label}: ${drawn.length} 枚引く(${joinCardNames(drawn)})`
+    );
   },
   evolveBasicToStage2FromHand: (_, run) => evolveWithRareCandy(run),
   evolveFromDeck: (step, run) => evolveFromDeck(run, step.canContinueToStage2),
@@ -1499,7 +1501,8 @@ const operationRunners: {
         : chooseOnePokemon(
             context,
             context.state.listPokemonInPlay(),
-            `${label}: 手札に戻すポケモン`
+            `${label}: 手札に戻すポケモン`,
+            "returnedToHand"
           ),
       "hand"
     ),
@@ -1535,21 +1538,28 @@ const operationRunners: {
     searchDeckAndPlaceOnTop(run, step.count),
   searchDeckIntoHand: (step, { context, label }) => {
     const { state } = context;
-    for (const pick of step.picks) {
+    const handCountBefore = state.hand.length;
+    for (const [pickIndex, pick] of step.picks.entries()) {
       const candidates = listMatching(state.deck, pick.filter);
-      const chosen = chooseCardsWithin(
-        context,
+      const candidatesOfLaterChoices = step.picks
+        .slice(pickIndex + 1)
+        .flatMap((later) => listMatching(state.deck, later.filter));
+      const chosen = chooseCards(context, {
         candidates,
-        {
-          maxCount: pick.maxCount,
-          minCount: minCountForDeckSearch(pick.filter, candidates.length),
-        },
-        `${label}: 山札から手札に加えるカード`,
-        "deck"
-      );
+        ...(candidatesOfLaterChoices.length === 0
+          ? {}
+          : { candidatesOfLaterChoices }),
+        fromDeck: true,
+        maxCount: Math.min(pick.maxCount, candidates.length),
+        minCount: minCountForDeckSearch(pick.filter, candidates.length),
+        purpose: `${label}: 山札から手札に加えるカード`,
+      });
       for (const card of chosen) {
         state.takeFromDeckToHand(card);
       }
+    }
+    if (state.hand.length === handCountBefore) {
+      state.record(`${label}: 山札から手札に加えたカードはない`);
     }
     state.shuffleDeck();
   },
@@ -1655,11 +1665,14 @@ export function runEffect(
 export function markAbilityUsed(
   state: GameState,
   pokemon: PokemonInPlay | undefined,
-  abilityName: string
+  abilityName: string,
+  cardInHand?: Card
 ): void {
   pokemon?.abilitiesUsedThisTurn.add(abilityName);
   state.abilityNamesUsedThisTurn.push(abilityName);
-  state.record(`特性 ${abilityName}`);
+  // 手札にあるポケモンの特性は、場のポケモンが無いので、手札のカードの名前で書く
+  const user = pokemon?.name ?? `手札の ${cardInHand?.name ?? "ポケモン"}`;
+  state.record(`${user} の特性 ${abilityName} を使う`);
 }
 
 /**

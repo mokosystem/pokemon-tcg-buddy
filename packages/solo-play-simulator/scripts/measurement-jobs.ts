@@ -49,7 +49,7 @@ export type MeasurementWorkerJob =
   | {
       readonly kind: "measureDeck";
       /**
-       * 回した対戦の履歴を、番の最初の手札と場、番を終えた時点で残っていた行動とともに集めて返す。改善用の種の計測でだけ
+       * 回した対戦の履歴を、番の最初の手札と場、使わなかったワザとともに集めて返す。改善用の種の計測でだけ
        * 真にする(判定用の種で回した対戦の履歴は読まない決まりのため)。
        */
       readonly collectGameHistories?: boolean;

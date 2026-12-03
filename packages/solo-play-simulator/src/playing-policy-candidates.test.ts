@@ -127,7 +127,8 @@ describe("計測する設定の一覧", () => {
           wentFirst: true,
         });
         expect(result.decidedTurn.ordinal).toBeGreaterThanOrEqual(1);
-      });
+        // 探索で 1 対戦を勝敗まで進めるので、既定の制限時間では足りない設定がある
+      }, 30_000);
     }
   }
 

@@ -52,7 +52,7 @@ export function calculateOpponentAttackDamage(
 }
 
 /** きぜつしたときに相手が取るサイドの枚数。ルールを持たないポケモンは 1、ポケモンex は 2、メガシンカex は 3。 */
-function countPrizesForKnockOut(card: Card): number {
+export function countPrizesForKnockOut(card: Card): number {
   switch (card.exRule) {
     case "megaEvolutionEx":
       return 3;

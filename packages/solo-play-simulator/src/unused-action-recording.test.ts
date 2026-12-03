@@ -8,7 +8,10 @@ import { buildRecordedCard, buildState } from "./card-test-support.ts";
 import { buildDeck, runBattleStyleSoloPlayGame } from "./engine.ts";
 import { createSeededRandom } from "./random.ts";
 import { RECORDED_DECKS } from "./recorded-decks.ts";
-import { createPolicyRecordingUnusedActions } from "./unused-action-recording.ts";
+import {
+  createPolicyRecordingUnusedActions,
+  createPolicyRecordingUnusedAttacks,
+} from "./unused-action-recording.ts";
 
 const ADDED_LINE = /番を終えた時点で残っていた行動|使わなかったワザ/;
 
@@ -49,6 +52,30 @@ describe("番を終えた時点で残っていた行動と使わなかったワ�
     expect(state.events).toEqual([
       "[2] 番を終えた時点で残っていた行動: シロナのフカマル をベンチに出す",
     ]);
+  });
+
+  test("使わなかったワザだけを書く包みは、行動が残っているのに番を終えても、残っていた行動を履歴に書かない", () => {
+    // シロナのフカマル(049092)は手札からベンチに出せるたねポケモン
+    const gible = buildRecordedCard("049092");
+    const state = buildState({ active: gible, hand: [gible] });
+    const policy = createPolicyRecordingUnusedAttacks({
+      ...createFirstActionPolicy(),
+      playTurn: () => undefined,
+    });
+    policy.playTurn({ choices: policy, state });
+    expect(state.events).toEqual([]);
+  });
+
+  test("使わなかったワザだけを書く包みも、使えるワザがあるのに使わないと、使わなかったワザを履歴に書く", () => {
+    // シロナのフカマルのワザ「いわとばし」は闘エネルギー 1 個(基本闘エネルギー 049464)
+    const state = buildState({ active: buildRecordedCard("049092") });
+    state.active?.energies.push(buildRecordedCard("049464"));
+    const policy = createPolicyRecordingUnusedAttacks({
+      ...createFirstActionPolicy(),
+      chooseAttack: () => undefined,
+    });
+    expect(policy.chooseAttack({ choices: policy, state })).toBeUndefined();
+    expect(state.events).toEqual(["[2] 使わなかったワザ: いわとばし"]);
   });
 
   test("使えるワザがあるのに使わないと、使わなかったワザを履歴に書く", () => {
