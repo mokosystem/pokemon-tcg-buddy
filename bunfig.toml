@@ -1,2 +1,7 @@
 [install]
 exact = true
+
+[test]
+# 局面のテストは探索で手を選ぶため時間がかかる。Pull Request の検査と最上位の bun run test から外し、
+# packages/solo-play-simulator の bun run test:playing-policy-scenes で回す(Issue 85 の決定事項「#84 のブランチの検査」)
+pathIgnorePatterns = ["**/playing-policy-scenes.test.ts"]

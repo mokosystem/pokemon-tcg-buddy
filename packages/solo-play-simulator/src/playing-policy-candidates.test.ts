@@ -45,6 +45,12 @@ function prepareTrialDeck({ deckCode, decklist, name }: RecordedDeck) {
   };
 }
 
+/**
+ * 探索で 1 対戦を勝敗まで進めるテストの制限時間(ミリ秒)。Pull Request の検査の機械では、理想の盤面を使う設定と
+ * メガリザードンYex デッキの組が 35 秒かかり、30 秒の制限時間を超えた(Issue 85 の決定事項「#84 のブランチの検査」)。
+ */
+const GAME_TIMEOUT_MS = 120_000;
+
 /** 設定の数を 1〜2 に下げる(テストの時間を短くするため)。 */
 function reduceParameters(
   parameters: PlayingPolicyParameters
@@ -107,28 +113,31 @@ describe("計測する設定の一覧", () => {
       if (name.startsWith("ideal-board-") && idealBoard === undefined) {
         continue;
       }
-      test(`${name}: 数を下げた判断基準で、${label} の対戦を先攻で 1 回、勝敗まで進められる`, () => {
-        const setting = PLAYING_POLICY_SETTINGS[name];
-        const preparation = {
-          deckCardNames,
-          deckCards: cards,
-          ...(idealBoard === undefined ? {} : { idealBoard }),
-          learnedModel: zeroModel,
-        };
-        const result = runBattleStyleSoloPlayTrial({
-          cards,
-          createPolicy: (policySeed) =>
-            setting.createPolicy(
-              preparation,
-              reduceParameters(setting.parameters),
-              policySeed
-            ),
-          trialSeed: 20_261_112,
-          wentFirst: true,
-        });
-        expect(result.decidedTurn.ordinal).toBeGreaterThanOrEqual(1);
-        // 探索で 1 対戦を勝敗まで進めるので、既定の制限時間では足りない設定がある
-      }, 30_000);
+      test(
+        `${name}: 数を下げた判断基準で、${label} の対戦を先攻で 1 回、勝敗まで進められる`,
+        () => {
+          const setting = PLAYING_POLICY_SETTINGS[name];
+          const preparation = {
+            deckCardNames,
+            deckCards: cards,
+            ...(idealBoard === undefined ? {} : { idealBoard }),
+            learnedModel: zeroModel,
+          };
+          const result = runBattleStyleSoloPlayTrial({
+            cards,
+            createPolicy: (policySeed) =>
+              setting.createPolicy(
+                preparation,
+                reduceParameters(setting.parameters),
+                policySeed
+              ),
+            trialSeed: 20_261_112,
+            wentFirst: true,
+          });
+          expect(result.decidedTurn.ordinal).toBeGreaterThanOrEqual(1);
+        },
+        GAME_TIMEOUT_MS
+      );
     }
   }
 

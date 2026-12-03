@@ -26,7 +26,8 @@
     "measure:jev-playing-policy-win-rates": "dotenvx run -f ../../.env --strict -- bun scripts/measure-jev-playing-policy-win-rates.ts",
     "measure:parallel-process-throughput": "bun scripts/measure-parallel-process-throughput.ts",
     "measure:playing-policy-win-rates": "bun scripts/measure-playing-policy-win-rates.ts",
-    "print:playing-policy-game-histories": "bun scripts/print-playing-policy-game-histories.ts"
+    "print:playing-policy-game-histories": "bun scripts/print-playing-policy-game-histories.ts",
+    "test:playing-policy-scenes": "bun test ./src/playing-policy-scenes.test.ts"
   },
   "dependencies": {
     "valibot": "1.5.0"
