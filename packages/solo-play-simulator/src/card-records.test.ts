@@ -1034,6 +1034,18 @@ describeTranslation("ポケモンいれかえ", () => {
   });
 });
 
+describe("効果を扱わないカード", () => {
+  test("相手に働く効果だけのカード(ボスの指令)は、使うとトラッシュに行くだけで、何も起きないことを履歴に書く", () => {
+    const state = buildState({ active: RALTS, hand: [BOSS] });
+    playTrainerFromHand(buildContext(state), BOSS);
+    expect(namesOf(state.discard)).toEqual(["ボスの指令"]);
+    expect(state.events).toEqual([
+      "[2] サポート ボスの指令 を使う",
+      "[2] ボスの指令: 対戦風の一人回しでは効果を扱わないカードのため、何も起きない",
+    ]);
+  });
+});
+
 describeTranslation("ハイパーボール", () => {
   test("手札を 2 枚トラッシュして、山札からポケモンを 1 枚手札に加える", () => {
     const state = buildState({
@@ -1057,6 +1069,14 @@ describeTranslation("ハイパーボール", () => {
       "基本超エネルギー",
       "基本炎エネルギー",
     ]);
+    // 山札全体を見たので、何がサイドに落ちているかを知っている
+    expect(state.knowsPrizeContents).toBe(true);
+    // 履歴には、トラッシュしたカードと手札に加えたカードを書く
+    expect(state.events).toEqual([
+      "[2] グッズ ハイパーボール を使う",
+      "[2] 手札からトラッシュ: 基本超エネルギー、基本炎エネルギー",
+      "[2] 山札から手札に加える: メガサーナイトex",
+    ]);
   });
 
   test("ほかの手札が 1 枚では使えない。山札にポケモンが無くても使え、トラッシュは戻らない", () => {
@@ -1067,9 +1087,16 @@ describeTranslation("ハイパーボール", () => {
       deck: [LILLIE],
       hand: [ULTRA_BALL, LILLIE, LILLIE],
     });
+    expect(noPokemon.knowsPrizeContents).toBe(false);
     playTrainerFromHand(buildContext(noPokemon), ULTRA_BALL);
+    // 手札に加えるカードが無くても、山札全体は見ている
+    expect(noPokemon.knowsPrizeContents).toBe(true);
     expect(noPokemon.hand).toEqual([]);
     expect(noPokemon.discard).toHaveLength(3);
+    // 山札から何も加えなかったことも履歴に書く
+    expect(noPokemon.events.at(-1)).toBe(
+      "[2] ハイパーボール: 山札から手札に加えたカードはない"
+    );
   });
 });
 
@@ -1237,6 +1264,12 @@ describeTranslation("リーリエの決心", () => {
     fewerPrizes.prizes.pop();
     playTrainerFromHand(buildContext(fewerPrizes), LILLIE);
     expect(fewerPrizes.hand).toHaveLength(6);
+    // 履歴には、山札に戻した手札と、引いたカードを書く
+    expect(fewerPrizes.events).toEqual([
+      "[2] サポート リーリエの決心 を使う",
+      "[2] 手札 0 枚をすべて山札に戻して切る: なし",
+      "[2] リーリエの決心: 6 枚引く(基本超エネルギー、基本超エネルギー、基本超エネルギー、基本超エネルギー、基本超エネルギー、基本超エネルギー)",
+    ]);
   });
 
   test("手札がこのカードだけでも山札があれば使え、手札がこのカードだけで山札も無ければ使えない", () => {

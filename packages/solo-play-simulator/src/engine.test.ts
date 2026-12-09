@@ -230,8 +230,12 @@ describe("対戦の進行", () => {
         random,
         wentFirst: true,
       });
-      expect(events.some((event) => event.startsWith("[1] ワザ "))).toBe(false);
-      expect(events).toContain("[2] ワザ ワザ");
+      expect(
+        events.some(
+          (event) => event.startsWith("[1] ") && event.includes(" がワザ ")
+        )
+      ).toBe(false);
+      expect(events).toContain("[2] たね がワザ ワザ を使う");
     }
   });
 

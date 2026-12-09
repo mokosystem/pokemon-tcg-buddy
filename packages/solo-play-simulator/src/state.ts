@@ -58,7 +58,8 @@ export interface RandomSource {
   nextFloat: () => number;
 }
 
-function compareCardIds(left: Card, right: Card): number {
+/** カード ID の昇順に並べるための比べ方。 */
+export function compareCardIds(left: Card, right: Card): number {
   if (left.cardId === right.cardId) {
     return 0;
   }
@@ -307,6 +308,11 @@ export class GameState {
    * (ヤドキングの「ひらめきチャレンジ」)を、上のカードが分かっているときだけ使えるようにするために持つ。
    */
   knownDeckTopCount = 0;
+  /**
+   * 山札全体を見たことがあるか。見た後は、何がサイドに落ちているかを対戦の終わりまで知っている(デッキの 60 枚のうち、
+   * 山札・手札・場・トラッシュのどこにも無いカードがサイドにある)。探索が先を試すときに、サイドの中身を混ぜ直さないために持つ。
+   */
+  knowsPrizeContents: boolean;
   hand: Card[] = [];
   readonly prizes: Card[] = [];
   readonly discard: Card[] = [];
@@ -381,6 +387,7 @@ export class GameState {
     this.hasUsedStadiumEffect = false;
     this.hasRetreated = false;
     this.hasUsedSecondAttack = false;
+    this.knowsPrizeContents = false;
   }
 
   // ---- 記録 ----
@@ -398,6 +405,11 @@ export class GameState {
     this.uncertainOutcomeCount += 1;
   }
 
+  /** 山札全体を見たときに呼ぶ(山札からカードを探す効果)。 */
+  noteWholeDeckSeen(): void {
+    this.knowsPrizeContents = true;
+  }
+
   // ---- 複製と混ぜ直し(探索が先を試すため) ----
 
   /**
@@ -407,6 +419,7 @@ export class GameState {
   clone(random: RandomSource): GameState {
     const copied = new GameState(random, this.deck, this.wentFirst);
     copied.knownDeckTopCount = this.knownDeckTopCount;
+    copied.knowsPrizeContents = this.knowsPrizeContents;
     copied.hand = [...this.hand];
     copied.prizes.push(...this.prizes);
     copied.discard.push(...this.discard);
@@ -458,8 +471,13 @@ export class GameState {
    * 見えていないカード(山札のうち何か分かっていない部分とサイド)を合わせて混ぜ直し、同じ枚数ずつ山札とサイドに戻す。
    * プレイヤーは山札の順とサイドの中身を知らないため、探索が先を試す前にこれを行う。混ぜる前に並びをカード ID の順に
    * そろえるので、結果は見えていないカードの組み合わせと乱数だけで決まり、元の山札の順とサイドの中身によらない。
+   * 山札全体を見た後(knowsPrizeContents)は、サイドの中身を知っているので、山札の順だけを混ぜ直す。
    */
   remixUnseenCards(): void {
+    if (this.knowsPrizeContents) {
+      this.shuffleUnknownDeckOrder();
+      return;
+    }
     const knownTop = this.deck.slice(0, this.knownDeckTopCount);
     const pool = sortByCardId([
       ...this.deck.slice(this.knownDeckTopCount),
@@ -510,6 +528,28 @@ export class GameState {
    */
   countUnseen(name: string): number {
     return countByName(this.deck, name) + countByName(this.prizes, name);
+  }
+
+  /**
+   * プレイヤーから見て、山札にあるかもしれないカード。サイドの中身を知らない間はサイドのカードも含み、
+   * 山札全体を見た後は山札のカードだけになる。
+   */
+  listCardsPossiblyInDeck(): readonly Card[] {
+    return this.knowsPrizeContents ? this.deck : [...this.deck, ...this.prizes];
+  }
+
+  /**
+   * サイドに落ちていると分かっていて、山札・手札・トラッシュのどこにも無いカードか。サイドを取るまで手に入らない。
+   */
+  isKnownToBeOnlyInPrizes(name: string): boolean {
+    return (
+      this.knowsPrizeContents &&
+      this.countInPrizes(name) > 0 &&
+      this.countInDeck(name) +
+        this.countInHand(name) +
+        this.countInDiscard(name) ===
+        0
+    );
   }
 
   /** 山札にある枚数。山札を見てよい効果(検索)の実行にだけ使う。 */
@@ -625,6 +665,7 @@ export class GameState {
   takeFromDeckToHand(card: Card): void {
     this.removeFromDeck(card);
     this.hand.push(card);
+    this.record(`山札から手札に加える: ${card.name}`);
   }
 
   /** 山札の上から count 枚をトラッシュする。山札が足りなければある分だけ。 */
@@ -671,7 +712,11 @@ export class GameState {
     chosen: readonly Card[],
     restPlacement: DeckTopRestPlacement
   ): void {
+    const looked = this.deck.slice(0, lookCount);
     this.hand.push(...this.removeFromDeckTop(lookCount, chosen, restPlacement));
+    this.record(
+      `山札の上から ${looked.length} 枚を見る(${joinCardNames(looked)})。手札に加える: ${joinCardNames(chosen)}`
+    );
   }
 
   /** 山札の上から lookCount 枚のうち chosen(エネルギー)を target につけ、残りを restPlacement の通りに山札に戻す。 */
@@ -684,6 +729,7 @@ export class GameState {
     if (!chosen.every(isEnergy)) {
       throw new IllegalMove("エネルギーではないカードをつけようとした");
     }
+    this.recordCardsLookedAtDeckTop(lookCount);
     for (const energy of this.removeFromDeckTop(
       lookCount,
       chosen,
@@ -691,7 +737,9 @@ export class GameState {
     )) {
       target.energies.push(energy);
       this.observePokemonAction?.("energyReceived", target.card);
-      this.record(`エネルギー ${energy.name} → ${target.name}(山札の上から)`);
+      this.record(
+        `エネルギー ${energy.name} を ${target.name} につける(山札の上から)`
+      );
     }
   }
 
@@ -704,6 +752,7 @@ export class GameState {
     if (!assignments.every(({ energy }) => isEnergy(energy))) {
       throw new IllegalMove("エネルギーではないカードをつけようとした");
     }
+    this.recordCardsLookedAtDeckTop(lookCount);
     this.removeFromDeckTop(
       lookCount,
       assignments.map(({ energy }) => energy),
@@ -712,8 +761,22 @@ export class GameState {
     for (const { energy, target } of assignments) {
       target.energies.push(energy);
       this.observePokemonAction?.("energyReceived", target.card);
-      this.record(`エネルギー ${energy.name} → ${target.name}(山札の上から)`);
+      this.record(
+        `エネルギー ${energy.name} を ${target.name} につける(山札の上から)`
+      );
     }
+  }
+
+  /**
+   * 山札の上から見てエネルギーをつける操作で、見たカードを履歴に書く。つけるカードが 0 枚でも書く。見た中に条件に合う
+   * カードが無いと選択の問い合わせが起きず、履歴に書かないと、手を選ぶ側が見たカードを受け取る場所が無いため
+   * (Issue 85 の決定事項「返す場面」)。山札が足りなければ、ある分だけを書く。
+   */
+  private recordCardsLookedAtDeckTop(lookCount: number): void {
+    const looked = this.deck.slice(0, lookCount);
+    this.record(
+      `山札の上から ${looked.length} 枚を見る(${joinCardNames(looked)})`
+    );
   }
 
   /**
@@ -766,11 +829,17 @@ export class GameState {
   }
 
   discardHand(): void {
+    this.record(
+      `手札 ${this.hand.length} 枚をすべてトラッシュ: ${joinCardNames(this.hand)}`
+    );
     this.discard.push(...this.hand);
     this.hand = [];
   }
 
   returnHandToDeck(): void {
+    this.record(
+      `手札 ${this.hand.length} 枚をすべて山札に戻して切る: ${joinCardNames(this.hand)}`
+    );
     this.deck.push(...this.hand);
     this.hand = [];
     this.shuffleDeck();
@@ -789,7 +858,7 @@ export class GameState {
     removeCard(this.hand, card, "手札");
     const pokemon = new PokemonInPlay(card, this.turn);
     this.active = pokemon;
-    this.record(`バトル場 ${card.name}`);
+    this.record(`${card.name} をバトル場に出す`);
     return pokemon;
   }
 
@@ -800,11 +869,17 @@ export class GameState {
 
   // ---- 手札からの操作 ----
 
+  /** 効果やコストで、手札の cards をトラッシュする。 */
   discardFromHand(cards: readonly Card[]): void {
     for (const card of cards) {
-      removeCard(this.hand, card, "手札");
-      this.discard.push(card);
+      this.moveFromHandToDiscard(card);
     }
+    this.record(`手札からトラッシュ: ${joinCardNames(cards)}`);
+  }
+
+  private moveFromHandToDiscard(card: Card): void {
+    removeCard(this.hand, card, "手札");
+    this.discard.push(card);
   }
 
   /** トラッシュの cards を山札に戻して切る。 */
@@ -829,6 +904,7 @@ export class GameState {
   takeFromDiscardToHand(card: Card): void {
     removeCard(this.discard, card, "トラッシュ");
     this.hand.push(card);
+    this.record(`トラッシュから手札に加える: ${card.name}`);
   }
 
   /**
@@ -840,8 +916,8 @@ export class GameState {
     if (card.category !== CardCategory.Goods) {
       throw new IllegalMove(`${card.name} はグッズではない`);
     }
-    this.discardFromHand([card]);
-    this.record(`グッズ ${card.name}`);
+    this.moveFromHandToDiscard(card);
+    this.record(`グッズ ${card.name} を使う`);
   }
 
   /** サポートを使う基本処理。効果の扱いは useGoods と同じ。 */
@@ -857,8 +933,8 @@ export class GameState {
     }
     this.hasUsedSupporter = true;
     this.supporterUsedThisTurn = card;
-    this.discardFromHand([card]);
-    this.record(`サポート ${card.name}`);
+    this.moveFromHandToDiscard(card);
+    this.record(`サポート ${card.name} を使う`);
   }
 
   /** 場のスタジアムをトラッシュする(イーユイの「グラウンドメルト」)。 */
@@ -881,8 +957,9 @@ export class GameState {
     if (this.stadium?.name === card.name) {
       throw new IllegalMove("同じ名前のスタジアムは出せない");
     }
-    if (this.stadium !== undefined) {
-      this.discard.push(this.stadium);
+    const replaced = this.stadium;
+    if (replaced !== undefined) {
+      this.discard.push(replaced);
     }
     removeCard(this.hand, card, "手札");
     this.stadium = card;
@@ -891,7 +968,11 @@ export class GameState {
     // 効果を使ったあと、トラッシュして手札から出し直したら、もう一度使えると回答。
     // https://www.pokemon-card.com/rules/faq/search.php?freeword=%E3%83%9D%E3%82%B1%E3%83%A2%E3%83%B3%E3%83%91%E3%83%AB%E3%82%B7%E3%83%86%E3%82%A3&regulation_faq_main_item1=all 、2026-09-23 に確認)
     this.hasUsedStadiumEffect = false;
-    this.record(`スタジアム ${card.name}`);
+    this.record(
+      replaced === undefined
+        ? `スタジアム ${card.name} を出す`
+        : `スタジアム ${card.name} を出す(場の ${replaced.name} はトラッシュ)`
+    );
   }
 
   /** ポケモンのどうぐをつける。1 匹につき 1 枚まで。 */
@@ -906,7 +987,7 @@ export class GameState {
     }
     removeCard(this.hand, card, "手札");
     target.tool = card;
-    this.record(`どうぐ ${card.name} → ${target.name}`);
+    this.record(`ポケモンのどうぐ ${card.name} を ${target.name} につける`);
   }
 
   /**
@@ -927,7 +1008,7 @@ export class GameState {
     this.removeFrom(options.from, card);
     const pokemon = new PokemonInPlay(card, this.turn);
     this.bench.push(pokemon);
-    this.record(`ベンチ ${card.name}${sourceLabel(options.from)}`);
+    this.record(`${card.name} をベンチに出す${sourceLabel(options.from)}`);
     return pokemon;
   }
 
@@ -952,7 +1033,9 @@ export class GameState {
     this.removeFrom(from, card);
     target.energies.push(card);
     this.observePokemonAction?.("energyReceived", target.card);
-    this.record(`エネルギー ${card.name} → ${target.name}${sourceLabel(from)}`);
+    this.record(
+      `エネルギー ${card.name} を ${target.name} につける${sourceLabel(from)}`
+    );
   }
 
   discardAttachedEnergy(target: PokemonInPlay, energy: Card): void {
@@ -979,7 +1062,9 @@ export class GameState {
     removeCard(from.energies, energy, `${from.name} のエネルギー`);
     to.energies.push(energy);
     this.observePokemonAction?.("energyReceived", to.card);
-    this.record(`エネルギー ${energy.name} を ${from.name} → ${to.name}`);
+    this.record(
+      `エネルギー ${energy.name} を ${from.name} から ${to.name} につけ替える`
+    );
   }
 
   /**
@@ -1075,7 +1160,9 @@ export class GameState {
   ): void {
     this.removeFrom(from, card);
     target.underneath.push(target.card);
-    this.record(`進化 ${target.name} → ${card.name}${sourceLabel(from)}`);
+    this.record(
+      `${target.name} を ${card.name} に進化させる${sourceLabel(from)}`
+    );
     target.card = card;
     target.turnEvolved = this.turn;
     target.turnUnableToAttack = undefined;
@@ -1097,10 +1184,13 @@ export class GameState {
       throw new IllegalMove("入れ替える相手がいない");
     }
     removeFirst(this.bench, benchPokemon, "ベンチ");
-    this.active.turnUnableToAttack = undefined;
-    this.bench.push(this.active);
+    const previous = this.active;
+    previous.turnUnableToAttack = undefined;
+    this.bench.push(previous);
     this.active = benchPokemon;
-    this.record(`バトル場 ← ${benchPokemon.name}`);
+    this.record(
+      `入れ替え: ${previous.name} をベンチに下げ、${benchPokemon.name} をバトル場に出す`
+    );
   }
 
   /** バトル場が空になったときに、ベンチのポケモンをバトル場に出す。 */
@@ -1110,7 +1200,7 @@ export class GameState {
     }
     removeFirst(this.bench, benchPokemon, "ベンチ");
     this.active = benchPokemon;
-    this.record(`バトル場に出す ${benchPokemon.name}`);
+    this.record(`空いたバトル場に ${benchPokemon.name} を出す`);
   }
 
   /** にげる。トラッシュするエネルギーが足りるか(にげるエネルギーの判定)は card-effects.ts が場の効果を集めて行う。 */
@@ -1129,7 +1219,11 @@ export class GameState {
       this.discardAttachedEnergy(active, energy);
     }
     this.hasRetreated = true;
-    this.record(`にげる(${energiesToDiscard.length} 枚トラッシュ)`);
+    this.record(
+      energiesToDiscard.length === 0
+        ? `${active.name} がにげる(エネルギーのトラッシュなし)`
+        : `${active.name} がにげる(エネルギー ${energiesToDiscard.length} 枚をトラッシュ: ${joinCardNames(energiesToDiscard)})`
+    );
     this.switchActive(benchPokemon);
   }
 
@@ -1179,7 +1273,14 @@ const sourceZoneName: Readonly<Record<CardSource, string>> = {
 };
 
 function sourceLabel(source: CardSource): string {
-  return source === "hand" ? "" : `(${sourceZoneName[source]}から)`;
+  return `(${sourceZoneName[source]}から)`;
+}
+
+/** 履歴に書くために、カードの名前を並べる。1 枚も無ければ「なし」。 */
+export function joinCardNames(cards: readonly Card[]): string {
+  return cards.length === 0
+    ? "なし"
+    : cards.map((card) => card.name).join("、");
 }
 
 function countByName(cards: readonly Card[], name: string): number {

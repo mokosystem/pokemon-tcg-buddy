@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import {
   chooseActiveDraw,
   chooseDrawBeforeEndingTurn,
+  holdsDrawUsableOnceActive,
 } from "./active-draw-ability.ts";
 import {
   buildContext,
@@ -101,4 +102,31 @@ test("番の行動を終える直前にベンチの特性で3枚引き、その�
   expect(state.deck).toHaveLength(1);
   expect(state.active?.energies).toEqual([fire]);
   expect(state.hand).toHaveLength(2);
+});
+
+test("ベンチのポケモンが、バトル場に出れば引く特性を使えるかを読む", () => {
+  // メガガルーラex(047847)のおつかいダッシュは、バトル場にいるときに 2 枚引ける。番に 1 回(特性の名前ごと)
+  const drawer = buildRecordedCard("047847");
+  const charmander = buildRecordedCard("048351");
+  const fire = buildRecordedCard("050746");
+  const state = buildState({
+    active: charmander,
+    bench: [drawer, charmander],
+    deck: [fire, fire, fire],
+  });
+  const context = buildContext(state);
+  const [benchedDrawer, benchedCharmander] = state.bench;
+  if (benchedDrawer === undefined || benchedCharmander === undefined) {
+    throw new Error("ベンチのポケモンが無い");
+  }
+  expect(holdsDrawUsableOnceActive(context, benchedDrawer)).toBe(true);
+  // 引く特性を持たないポケモン
+  expect(holdsDrawUsableOnceActive(context, benchedCharmander)).toBe(false);
+  // この番に、同じ名前の特性をもう使っていれば、バトル場に出ても使えない
+  state.abilityNamesUsedThisTurn.push("おつかいダッシュ");
+  expect(holdsDrawUsableOnceActive(context, benchedDrawer)).toBe(false);
+  state.abilityNamesUsedThisTurn.length = 0;
+  // 引くと山札が空になるなら、数えない(chooseActiveDraw と同じ)
+  state.deck.splice(2);
+  expect(holdsDrawUsableOnceActive(context, benchedDrawer)).toBe(false);
 });

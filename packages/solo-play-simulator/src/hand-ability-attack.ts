@@ -1,7 +1,7 @@
 import { calculateAttackDamage } from "./attack-damage.ts";
 import { listUsableAttacksOfActive } from "./card-effects.ts";
-import { CardCategory } from "./card-record-schema.ts";
-import { type Card, isBasicPokemon, isEnergy } from "./cards.ts";
+import { entersBenchFromHandByAbility } from "./card-traits.ts";
+import { isBasicPokemon, isEnergy } from "./cards.ts";
 import { type EffectContext, firstCandidateChoices } from "./effect-choices.ts";
 import {
   type ActionOf,
@@ -11,19 +11,6 @@ import {
   performAction,
 } from "./player-actions.ts";
 import { createSeededRandom } from "./random.ts";
-
-function canEnterBenchByAbility(card: Card): boolean {
-  return (
-    card.record.category === CardCategory.Pokemon &&
-    card.record.abilities.some(
-      ({ translation }) =>
-        translation?.kind === "activatedFromHand" &&
-        translation.effect.steps.some(
-          ({ operation }) => operation === "placeSelfOnBenchFromHand"
-        )
-    )
-  );
-}
 
 function copyForAttack(context: EffectContext, seed: number): EffectContext {
   const state = context.state.clone(createSeededRandom(seed));
@@ -66,13 +53,13 @@ function chooseHandAttackerAction(
   seed: number
 ): PlayerAction | undefined {
   const { state } = context;
-  const inHand = state.hand.some(canEnterBenchByAbility);
+  const inHand = state.hand.some(entersBenchFromHandByAbility);
   if (
     state.hasRetreated ||
     !state.canAttack() ||
     !(
       inHand ||
-      state.bench.some((pokemon) => canEnterBenchByAbility(pokemon.card))
+      state.bench.some((pokemon) => entersBenchFromHandByAbility(pokemon.card))
     )
   ) {
     return undefined;
@@ -84,7 +71,7 @@ function chooseHandAttackerAction(
   const compareRetreats = (prepared: EffectContext, first?: PlayerAction) => {
     for (const retreat of listAvailableRetreatActions(prepared.state)) {
       const target = prepared.state.bench[retreat.benchIndex];
-      if (target === undefined || !canEnterBenchByAbility(target.card)) {
+      if (target === undefined || !entersBenchFromHandByAbility(target.card)) {
         continue;
       }
       const trial = copyForAttack(prepared, seed);
@@ -104,7 +91,7 @@ function chooseHandAttackerAction(
     ) => {
       const abilities = listAvailableHandActions(
         prepared,
-        canEnterBenchByAbility
+        entersBenchFromHandByAbility
       ).filter((action) => action.kind === "useAbilityFromHand");
       for (const ability of abilities) {
         const trial = copyForAttack(prepared, seed);

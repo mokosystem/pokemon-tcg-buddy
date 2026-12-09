@@ -379,3 +379,44 @@ export function describeAction(state: GameState, action: PlayerAction): string {
       return "番を終える";
   }
 }
+
+/**
+ * 場のポケモンの場所の名前(「バトル場」「ベンチ 1」…)。index は listPokemonInPlay の並び(バトルポケモンがいれば先頭)。
+ * 同じ名前のポケモンが場に複数いても、どのポケモンかを見分けられるように使う。
+ */
+export function describePlaceInPlayAt(state: GameState, index: number): string {
+  if (state.active === undefined) {
+    return `ベンチ ${index + 1}`;
+  }
+  return index === 0 ? "バトル場" : `ベンチ ${index}`;
+}
+
+/**
+ * 手を選ぶ側に見せる行動の説明。場のポケモンを対象にする行動には場所の名前を、にげるにはトラッシュするエネルギーを書く。
+ * ほかの行動は履歴と同じ説明(describeAction)にする。
+ */
+export function describeActionWithPlaces(
+  state: GameState,
+  action: PlayerAction
+): string {
+  const pokemonAt = (index: number) =>
+    `${describePlaceInPlayAt(state, index)} の ${state.listPokemonInPlay()[index]?.name ?? ""}`;
+  switch (action.kind) {
+    case "evolve":
+      return `${pokemonAt(action.targetIndex)} を ${action.card.name} に進化させる`;
+    case "attachEnergy":
+    case "attachTool":
+      return `${action.card.name} を ${pokemonAt(action.targetIndex)} につける`;
+    case "useAbility":
+      return `${pokemonAt(action.pokemonIndex)} の特性 ${action.abilityName}`;
+    case "retreat": {
+      const discarded =
+        action.energiesToDiscard.length === 0
+          ? "トラッシュするエネルギーなし"
+          : `トラッシュするエネルギー: ${action.energiesToDiscard.map((card) => card.name).join("、")}`;
+      return `ベンチ ${action.benchIndex + 1} の ${state.bench[action.benchIndex]?.name ?? ""} ににげる(${discarded})`;
+    }
+    default:
+      return describeAction(state, action);
+  }
+}

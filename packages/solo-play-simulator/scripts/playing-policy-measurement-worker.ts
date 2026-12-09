@@ -8,11 +8,11 @@ import {
   createEmptyCardSwapMeasurementTally,
   createEmptyDeckMeasurementTally,
   type MeasuredDeck,
+  type MeasuredGame,
   runCardSwapMeasurementUnit,
   runDeckMeasurementUnit,
   runMeasurementUntilCutoffs,
 } from "../src/battle-style-solo-play-measurement.ts";
-import type { Card } from "../src/cards.ts";
 import {
   createJevPlayingPolicy,
   type JevChoiceRequest,
@@ -21,7 +21,6 @@ import {
   collectLearningSamplesOfTrial,
   type LabeledFeatureSample,
   type LearnedWinRateModel,
-  listDeckCardNames,
 } from "../src/learned-win-rate-evaluation.ts";
 import {
   PLAYING_POLICY_SETTINGS,
@@ -29,10 +28,14 @@ import {
   selectLearningSampleGenerator,
 } from "../src/playing-policy-candidates.ts";
 import { deriveTrialSeed } from "../src/random.ts";
+import { createPolicyRecordingTurnStart } from "../src/turn-start-recording.ts";
+import { createPolicyRecordingUnusedAttacks } from "../src/unused-action-recording.ts";
 import { createJevChoiceRequester } from "./jev-choice-request.ts";
 import {
   buildMeasuredDeckCards,
+  buildPlayingPolicyPreparation,
   CARD_SWAP_SUBJECT,
+  type LearningDeck,
   type MeasurementWorkerJob,
   type MeasurementWorkerReport,
   measureNowEpochMilliseconds,
@@ -45,22 +48,37 @@ function readLearnedModel(path: string | undefined) {
     : (JSON.parse(readFileSync(path, "utf8")) as LearnedWinRateModel);
 }
 
-/** 設定の名前と 60 枚と学習の結果から、計測で回すデッキの材料を作る。 */
+/**
+ * 設定の名前とデッキと学習の結果から、計測で回すデッキの材料を作る。recordsHistory が真なら、番の最初の手札と場、
+ * 使わなかったワザを履歴に書く(手の選び方は変わらない)。
+ */
 function buildMeasuredDeck(
   settingName: PlayingPolicySettingName,
-  cards: readonly Card[],
-  learnedModelPath: string | undefined
+  deck: LearningDeck,
+  learnedModelPath: string | undefined,
+  recordsHistory = false
 ): MeasuredDeck {
   const setting = PLAYING_POLICY_SETTINGS[settingName];
-  const learnedModel = readLearnedModel(learnedModelPath);
-  const preparation = {
-    deckCardNames: listDeckCardNames(cards),
-    ...(learnedModel === undefined ? {} : { learnedModel }),
-  };
+  const cards = buildMeasuredDeckCards(deck);
+  const preparation = buildPlayingPolicyPreparation(
+    deck,
+    cards,
+    readLearnedModel(learnedModelPath)
+  );
   return {
     cards,
-    createPolicy: (policySeed) =>
-      setting.createPolicy(preparation, setting.parameters, policySeed),
+    createPolicy: (policySeed) => {
+      const policy = setting.createPolicy(
+        preparation,
+        setting.parameters,
+        policySeed
+      );
+      return recordsHistory
+        ? createPolicyRecordingTurnStart(
+            createPolicyRecordingUnusedAttacks(policy)
+          )
+        : policy;
+    },
   };
 }
 
@@ -71,12 +89,16 @@ type JobOf<Kind extends MeasurementWorkerJob["kind"]> = Extract<
   TrialIndexAssignment;
 
 function measureDeck(job: JobOf<"measureDeck">): MeasurementWorkerReport {
+  const collectsGames = job.collectGameHistories === true;
   const deck = buildMeasuredDeck(
     job.settingName,
-    buildMeasuredDeckCards({ deckCode: job.deckCode }),
-    job.learnedModelPath
+    { deckCode: job.deckCode },
+    job.learnedModelPath,
+    collectsGames
   );
+  const games: MeasuredGame[] = [];
   return {
+    ...(collectsGames ? { games } : {}),
     kind: "measureDeck",
     outcome: runMeasurementUntilCutoffs({
       createEmptyTally: createEmptyDeckMeasurementTally,
@@ -91,6 +113,9 @@ function measureDeck(job: JobOf<"measureDeck">): MeasurementWorkerReport {
             collectPokemonActions: job.collectPokemonActions === true,
             deck,
             measureNowEpochMilliseconds,
+            ...(collectsGames
+              ? { observeGame: (game: MeasuredGame) => games.push(game) }
+              : {}),
           },
           trialIndex,
           tally
@@ -105,12 +130,12 @@ function measureCardSwap(
 ): MeasurementWorkerReport {
   const before = buildMeasuredDeck(
     job.settingName,
-    buildMeasuredDeckCards({ deckCode: CARD_SWAP_SUBJECT.deckCode }),
+    { deckCode: CARD_SWAP_SUBJECT.deckCode },
     job.beforeLearnedModelPath
   );
   const after = buildMeasuredDeck(
     job.settingName,
-    buildMeasuredDeckCards(CARD_SWAP_SUBJECT),
+    CARD_SWAP_SUBJECT,
     job.afterLearnedModelPath
   );
   return {
@@ -142,7 +167,8 @@ function collectLearningSamples(
   job: JobOf<"collectLearningSamples">
 ): MeasurementWorkerReport {
   const cards = buildMeasuredDeckCards(job.deck);
-  const deckCardNames = listDeckCardNames(cards);
+  const preparation = buildPlayingPolicyPreparation(job.deck, cards);
+  const { deckCardNames } = preparation;
   const generator = selectLearningSampleGenerator(job.settingName);
   const samples: LabeledFeatureSample[] = [];
   const gamesPerTurnOrder = Math.floor(job.trainingGames / 2);
@@ -163,7 +189,7 @@ function collectLearningSamples(
           cards,
           createGeneratorPolicy: (policySeed) =>
             generator.createPolicy(
-              { deckCardNames },
+              preparation,
               generator.parameters,
               policySeed
             ),

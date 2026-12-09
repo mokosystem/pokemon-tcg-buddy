@@ -11,7 +11,7 @@
 - **README.md** — 人間が読むためのドキュメント。プロジェクトの目的と情報源の方針はここが正。
 - **GLOSSARY.md** — 文書で使う用語の定義(ユビキタス言語)。用語の正はここ。手順と知識は docs/pokemon-tcg/ に置き、GLOSSARY.md には書かない。
 - **docs/** — 手順書などの作業文書。ポケモンカードのドメイン文書は `docs/pokemon-tcg/` に置き、開発に関する文書と区別する。
-- **packages/** — 複数の場所から使う TypeScript の共有ライブラリ(Bun の workspaces)。`packages/solo-play-simulator` は対戦風の一人回しを進める計算の骨組み(カードの記録を含む。勝率を最大にするプレイングの判断基準と集計は作り直している途中)。Issue 22 の Python の試作(`setup_rate/`)は Issue 27 で置き換えて削除した(README「提供形態」)。Bun の版は `mise.toml` で固定する。依存の版は範囲指定(`^` など)を書かず、パッチまで書いた版で固定する。最上位の `bunfig.toml` で、版を指定しない `bun add` は固定の版を書くが、範囲を明示した `bun add` と手書きは止まらないため、`bun run verify:exact-dependency-versions` がすべての `package.json` を検証する。最上位の `verifiers/` には、この検証のような「規約に照らして合否を出し、破られていれば落ちるスクリプト」とそのテストだけを置き、生成・変換・計算の入口は置かない(`package.json` を持たず、workspaces に入れない)。TypeScript の設定は、最上位の `tsconfig.json`(共通の `compilerOptions` だけを持つ土台)を範囲ごと(`packages/solo-play-simulator/`、`verifiers/`)の `tsconfig.json` が継承し、範囲を足すときはその範囲の `tsconfig.json` と CI のジョブも足す。テストは最上位で `bun run test`、型検査は `bun run typecheck`、整形と lint の検査は `bun run lint`(修正は `bun run lint:fix`)、未使用のコードなどの解析は `bun run analyze`、依存の版の検証は `bun run verify:exact-dependency-versions`。Pull Request では GitHub Actions(`.github/workflows/ci.yml`)で同じ検査が範囲(`packages/`、`verifiers/`)ごとに走り、依存の版の検証も走り、合格しないとマージできない。ファイル名、ジョブ名、scripts の名前は「何をするか」と「どの範囲か」が読めるように付け、`check` のような何をするか曖昧な名前は使わない。コードを書くときの規約は [docs/coding-rules.md](docs/coding-rules.md) に従う。環境の詳しい内容は [docs/solo-play-simulator-design.md](docs/solo-play-simulator-design.md)「TypeScript の環境」にある。カードの記録(効果の翻訳を含む)は `packages/solo-play-simulator/src/card-records/` に 1 記録 1 ファイルの JSON で置き、書式は同じ設計文書の「効果の記法と裁定のデータ」、書く手順は `pokemon-tcg-translate-card-effects` スキルにある。記録を足したり記法のスキーマを変えたりしたら、パッケージのディレクトリで `bun run generate:card-record-files` を実行して入口と JSON Schema を生成し直す(最新かはテストが検査する)。
+- **packages/** — 複数の場所から使う TypeScript の共有ライブラリ(Bun の workspaces)。`packages/solo-play-simulator` は対戦風の一人回しを進める計算の骨組み(カードの記録を含む。勝率を最大にするプレイングの判断基準と集計は作り直している途中)。Issue 22 の Python の試作(`setup_rate/`)は Issue 27 で置き換えて削除した(README「提供形態」)。Bun の版は `mise.toml` で固定する。依存の版は範囲指定(`^` など)を書かず、パッチまで書いた版で固定する。最上位の `bunfig.toml` で、版を指定しない `bun add` は固定の版を書くが、範囲を明示した `bun add` と手書きは止まらないため、`bun run verify:exact-dependency-versions` がすべての `package.json` を検証する。最上位の `verifiers/` には、この検証のような「規約に照らして合否を出し、破られていれば落ちるスクリプト」とそのテストだけを置き、生成・変換・計算の入口は置かない(`package.json` を持たず、workspaces に入れない)。TypeScript の設定は、最上位の `tsconfig.json`(共通の `compilerOptions` だけを持つ土台)を範囲ごと(`packages/solo-play-simulator/`、`verifiers/`)の `tsconfig.json` が継承し、範囲を足すときはその範囲の `tsconfig.json` と CI のジョブも足す。テストは最上位で `bun run test`、型検査は `bun run typecheck`、整形と lint の検査は `bun run lint`(修正は `bun run lint:fix`)、未使用のコードなどの解析は `bun run analyze`、依存の版の検証は `bun run verify:exact-dependency-versions`。局面のテスト(`packages/solo-play-simulator/src/playing-policy-scenes.test.ts`)は、探索で手を選ぶため時間がかかるので、Pull Request の検査と最上位の `bun run test` から外してある(最上位の `bunfig.toml` の `[test]` の `pathIgnorePatterns`)。回すときは、パッケージのディレクトリで `bun run test:playing-policy-scenes`。Pull Request では GitHub Actions(`.github/workflows/ci.yml`)で同じ検査が範囲(`packages/`、`verifiers/`)ごとに走り、依存の版の検証も走り、合格しないとマージできない。ファイル名、ジョブ名、scripts の名前は「何をするか」と「どの範囲か」が読めるように付け、`check` のような何をするか曖昧な名前は使わない。コードを書くときの規約は [docs/coding-rules.md](docs/coding-rules.md) に従う。環境の詳しい内容は [docs/solo-play-simulator-design.md](docs/solo-play-simulator-design.md)「TypeScript の環境」にある。カードの記録(効果の翻訳を含む)は `packages/solo-play-simulator/src/card-records/` に 1 記録 1 ファイルの JSON で置き、書式は同じ設計文書の「効果の記法と裁定のデータ」、書く手順は `pokemon-tcg-translate-card-effects` スキルにある。記録を足したり記法のスキーマを変えたりしたら、パッケージのディレクトリで `bun run generate:card-record-files` を実行して入口と JSON Schema を生成し直す(最新かはテストが検査する)。
 
 ## 文書の用語
 
@@ -37,6 +37,20 @@
 - 公式サイトのページ内容やカード画像をリポジトリに転載しない
 - 環境に関する言及は、[docs/pokemon-tcg/metagame-snapshot.md](docs/pokemon-tcg/metagame-snapshot.md) と環境情報サイトで確認できる範囲に限る。Tier 表や順位表の内容を転載せず、デッキの内容はデッキコード経由で都度読む
 - 確認した事実には、確認日と参照 URL を残す
+
+## 対戦風の一人回しの手の質
+
+対戦風の一人回し(`packages/solo-play-simulator`)のプレイングの判断基準を変えるときと、その履歴を開発責任者に渡すときの決まり。例外を設けない。2026-12-02 に、手の質を確かめないまま履歴を渡し、1 対戦の中に理由の立たない手が複数見つかったために定めた。
+
+- 履歴を開発責任者に渡す前に、負けた対戦の履歴を自分で 1 手ずつ読み、カードの記録に照らして理由の立たない手が残っていないことを確かめる。勝ち数とテストの合否だけでは、手の質は分からない
+- 手の良し悪しを書く前に、そのデッキのすべてのカードの記録を読み、そのデッキの勝ち方(立ち上がり、序盤の攻撃、本命の攻撃役の立て方とエネルギーの集め方、相手の攻撃の受け方、サイドに落ちたカードの確かめ方)を、カードの記録の ID を添えて書き出す。手は「勝ち方のどこを進め、どこを止めるか」で判断する。1〜2 枚の効果だけで正しい手を決めない
+- 判断基準に、カードの種類や枚数だけで決まる一律の決まり(「場に足りているポケモンは加えない」「進化していくポケモンは前に出さない」など)を足さない。その場で失うものと得るもの(これから作る攻撃役の数に対して進化の系統が何匹残るか、取られるサイドの枚数、次の相手の攻撃で残るか)を数えて比べる形にする。同じ手が、場によって正しくも誤りにもなるため
+- 手を選ぶときと、手の良し悪しを書くときに、いま場にも手札にも無いカードを「この対戦では使えないカード」として扱わない。見えていないカードは、山札かサイドにある。「この対戦では使えない」と書いてよいのは、そのカードのすべての枚数がサイドかトラッシュにあると確かめたときだけにする(サイドの中身は、山札を見る効果を使った後の場面か、対戦をなぞり直して確かめる)。確かめていなければ、山札とサイドに残っている枚数を数え、後の番に手に入る見込みとして比べに入れる。2026-12-09 に、負けた対戦を読むエージェントが、オドリドリex(048358)が場にも手札にも無いことだけを根拠に「この対戦はエキサイトターボを使えない」と書き、ヒトカゲ(048351)にエネルギーをつけて特性「みがる」を働かなくする手を、理由の立たない手から外したために定めた(実際には、オドリドリex は山札に 1 枚あった)
+- 開発責任者が指摘した手は、その局面を組んで判断基準に手を選ばせるテストにし、複数の種で正しい手を選ぶことを確かめる。直したことは、局面ごとの正しい手の回数で示す
+- 判断基準を変えたら、前の計測で履歴を書いた対戦を同じ種で回し直し、勝っていた対戦が負けに変わっていないかを確かめる。変わっていれば、その対戦の履歴を読んで原因を直す。1 つの手を直す変更が、別の正しい手を止めることがあるため
+- 実戦の判断を開発責任者に確かめるときは、カードの記録から自分の答えを組み立てたうえで、はい・いいえで答えられる形にする。正しい手そのものを尋ねない
+
+手を選ぶエージェントの試し([Issue 85](https://github.com/mokosystem/pokemon-tcg-buddy/issues/85)。`docs/agent-chosen-moves-trial/`)では、理由の立たない手があるかどうかが確かめる対象である。取りまとめるエージェントは、負けた対戦の履歴を 1 手ずつ読み、カードの記録に照らして理由の立たない手を見つけたら、直さずに、対戦と番と手を、カードの記録のカード ID を添えた理由とともに [docs/solo-play-simulator-design.md](docs/solo-play-simulator-design.md)「手を選ぶエージェントの試し(Issue 85)」に書く。1 つ目の項目の「残っていないことを確かめる」は、この試しでは、見つけた手を書き出すことで満たすものとする。手を見てデッキの勝ち方の文章や依頼文を直して回し直すことはしない(回すのは 1 回だけ)。
 
 ## 作業を終える条件
 
