@@ -8,7 +8,7 @@
 - `GLOSSARY.md` と `docs/pokemon-tcg/glossary.md`
 - `docs/pokemon-tcg/basic-rules.md`
 - `docs/solo-play-simulator-design.md` のうち、「対戦風の一人回し(Issue 69)」の節と「効果の記法と裁定のデータ(Issue 27 の順 5)」の節
-- デッキの勝ち方の文章 `docs/agent-chosen-moves-trial/DxKGxx-6pqCKy-xxJ8Yc-deck-winning-plan.md`
+- 対戦風の一人回しの勝ち方の文章 `docs/agent-chosen-moves-trial/DxKGxx-6pqCKy-xxJ8Yc-battle-style-solo-play-winning-plan.md`
 - デッキの 60 枚と理想の盤面(下の手順 1 のコマンドが返します)と、その一覧にあるデッキのすべてのカードの記録のファイル
 - 自分の対戦の場面(下の手順 2、3 のコマンドが返します)
 
@@ -30,7 +30,7 @@
 - 対戦の状況は、コマンドが返す場面だけから読む前提です。山札の並びや、サイドの中身を、ほかの方法で調べません
 - コマンドは、自分の対戦の選んだ手の並びのファイルにだけ使います。ファイルの写しを作って先の場面を見ること、ほかの対戦や判定用の種の対戦を進めることはしません
 - 選んだ手の並びのファイルを、直接書き換えません。手を足すのはコマンドだけです。取り消しはできません
-- デッキの勝ち方の文章を含め、リポジトリのほかのファイルは書き換えない前提です
+- 対戦風の一人回しの勝ち方の文章を含め、リポジトリのほかのファイルは書き換えない前提です
 
 ## 手順
 

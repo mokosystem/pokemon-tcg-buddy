@@ -1,4 +1,4 @@
-# メガリザードンYex デッキ(`DxKGxx-6pqCKy-xxJ8Yc`)のデッキの勝ち方の文章
+# メガリザードンYex デッキ(`DxKGxx-6pqCKy-xxJ8Yc`)の対戦風の一人回しの勝ち方の文章
 
 対戦風の一人回し(GLOSSARY.md)で、このデッキの手の良し悪しを比べる拠り所にする文章。2026-12-03 に、デッキの 60 枚と理想の盤面(`bun run print:agent-chosen-moves-deck -- --deck DxKGxx-6pqCKy-xxJ8Yc` の出力)、デッキのすべてのカードの記録、`docs/pokemon-tcg/basic-rules.md`、`docs/solo-play-simulator-design.md` の 2 節(「対戦風の一人回し(Issue 69)」「効果の記法と裁定のデータ(Issue 27 の順 5)」)だけから組み立てた。
 
